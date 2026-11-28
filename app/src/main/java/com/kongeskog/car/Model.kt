@@ -1,0 +1,281 @@
+package com.kongeskog.car
+
+import org.json.JSONObject
+
+enum class Charging { DISCONNECTED, STOPPED, STARTING, CHARGING, COMPLETE, NO_POWER, UNKNOWN }
+
+/** Climate that stays on after leaving the car. [api] is the name Tesla reports. */
+enum class Keeper(val label: String, val api: String) {
+    OFF("Off", "off"), KEEP("Keep on", "keep"), DOG("Dog", "dog"), CAMP("Camp", "camp"),
+}
+
+/** Cabin overheat protection. */
+enum class Overheat(val label: String, val api: String) {
+    OFF("Off", "Off"), FAN("Fan only", "FanOnly"), ON("On", "On"),
+}
+
+/** The cabin temperature at which overheat protection steps in. */
+enum class OverheatAt(val label: String, val api: String) {
+    LOW("90°F · 30°C", "Low"), MEDIUM("95°F · 35°C", "Medium"), HIGH("100°F · 40°C", "High"),
+}
+
+/** A heated seat, by where it is in the car. [field] is its name in `climate_state`. */
+enum class Seat(val field: String, val rear: Boolean) {
+    FRONT_LEFT("seat_heater_left", false),
+    FRONT_RIGHT("seat_heater_right", false),
+    REAR_LEFT("seat_heater_rear_left", true),
+    REAR_MIDDLE("seat_heater_rear_center", true),
+    REAR_RIGHT("seat_heater_rear_right", true),
+}
+
+/** Where the car was, and when it knew that, in epoch seconds. */
+data class Position(val latitude: Double, val longitude: Double, val at: Long)
+
+/**
+ * What the screens show. Distances are in miles, temperatures in Celsius and pressures in bar, as Tesla
+ * reports them; [miles], [fahrenheit] and [psi] are the units chosen in the car, used only for display.
+ */
+data class CarState(
+    val vin: String,
+    val name: String,
+    val battery: Int? = null,
+    val rangeMiles: Double? = null,
+    val charging: Charging = Charging.UNKNOWN,
+    val chargeLimit: Int? = null,
+    val limitMin: Int = 50,
+    val limitMax: Int = 100,
+    val minutesToFull: Int? = null,
+    val amps: Int? = null,
+    val ampsMax: Int? = null,
+    val powerKw: Int? = null,
+    val addedKwh: Double? = null,
+    val portOpen: Boolean? = null,
+    val locked: Boolean? = null,
+    val climateOn: Boolean? = null,
+    val insideC: Double? = null,
+    val outsideC: Double? = null,
+    val setC: Double? = null,
+    val minC: Double = 15.0,
+    val maxC: Double = 28.0,
+    val defrost: Boolean? = null,
+    val keeper: Keeper? = null,
+    val overheat: Overheat? = null,
+    val overheatAt: OverheatAt? = null,
+    /** What the car's media player is on; null title when it reports nothing. */
+    val mediaTitle: String? = null,
+    val mediaArtist: String? = null,
+    val mediaPlaying: Boolean? = null,
+    val volume: Int? = null,
+    val volumeMax: Int = 10,
+    val seats: Map<Seat, Int> = emptyMap(),
+    val wheelHeat: Boolean? = null,
+    /** Doors standing open, worded for the screen. */
+    val doorsOpen: List<String> = emptyList(),
+    val trunkOpen: Boolean? = null,
+    val frunkOpen: Boolean? = null,
+    val windowsOpen: Boolean? = null,
+    val sentry: Boolean? = null,
+    val odometerMiles: Double? = null,
+    val version: String? = null,
+    /** The version of a software update that is waiting, downloading or installing. */
+    val update: String? = null,
+    /** True once the waiting update can be installed. */
+    val updateReady: Boolean = false,
+    /** Front left, front right, rear left, rear right. */
+    val tiresBar: List<Double?> = emptyList(),
+    val tireWarning: Boolean = false,
+    /** Only in a live reading, and only if the sign-in allows location. */
+    val position: Position? = null,
+    val rightHandDrive: Boolean = false,
+    val miles: Boolean = true,
+    val fahrenheit: Boolean = true,
+    val psi: Boolean = true,
+) {
+    val pluggedIn get() = charging != Charging.DISCONNECTED && charging != Charging.UNKNOWN
+    val isCharging get() = charging == Charging.CHARGING || charging == Charging.STARTING
+}
+
+/**
+ * Reads the `response` object of Fleet API's `vehicle_data`. Every JSON field name the app depends on is in
+ * this function and in [Seat], [Keeper] and [Overheat], so a change on Tesla's side is a change here.
+ * Anything missing stays null.
+ */
+fun parseState(o: JSONObject): CarState {
+    val charge = o.optJSONObject("charge_state") ?: JSONObject()
+    val climate = o.optJSONObject("climate_state") ?: JSONObject()
+    val vehicle = o.optJSONObject("vehicle_state") ?: JSONObject()
+    val gui = o.optJSONObject("gui_settings") ?: JSONObject()
+    val config = o.optJSONObject("vehicle_config") ?: JSONObject()
+    val software = vehicle.optJSONObject("software_update") ?: JSONObject()
+    val drive = o.optJSONObject("drive_state") ?: JSONObject()
+    val media = vehicle.optJSONObject("media_info") ?: JSONObject()
+    fun JSONObject.int(k: String) = if (isNull(k)) null else optInt(k)
+    fun JSONObject.num(k: String) = if (isNull(k)) null else optDouble(k).takeUnless { it.isNaN() }
+    fun JSONObject.flag(k: String) = if (isNull(k)) null else optBoolean(k)
+    fun JSONObject.text(k: String) = if (isNull(k)) null else optString(k).takeIf { it.isNotBlank() }
+    /** Doors, trunks and windows report 0 when shut. */
+    fun open(k: String) = vehicle.int(k)?.let { it != 0 }
+    val rightHand = config.flag("rhd") == true
+    val doors = listOf(
+        "df" to if (rightHand) "Passenger door" else "Driver door",
+        "pf" to if (rightHand) "Driver door" else "Passenger door",
+        "dr" to "Rear left door", "pr" to "Rear right door",
+    ).filter { open(it.first) == true }.map { it.second }
+    val windows = listOf("fd_window", "fp_window", "rd_window", "rp_window").mapNotNull(::open)
+    val updateStatus = software.text("status")
+    val rearHeaters = (config.int("rear_seat_heaters") ?: 0) != 0
+    return CarState(
+        vin = o.text("vin").orEmpty(),
+        name = vehicle.text("vehicle_name") ?: o.text("display_name") ?: "Car",
+        battery = charge.int("battery_level"),
+        rangeMiles = charge.num("battery_range"),
+        charging = when (charge.text("charging_state")) {
+            "Disconnected" -> Charging.DISCONNECTED
+            "Stopped" -> Charging.STOPPED
+            "Starting" -> Charging.STARTING
+            "Charging" -> Charging.CHARGING
+            "Complete" -> Charging.COMPLETE
+            "NoPower" -> Charging.NO_POWER
+            else -> Charging.UNKNOWN
+        },
+        chargeLimit = charge.int("charge_limit_soc"),
+        limitMin = charge.int("charge_limit_soc_min") ?: 50,
+        limitMax = charge.int("charge_limit_soc_max") ?: 100,
+        minutesToFull = charge.int("minutes_to_full_charge"),
+        amps = charge.int("charge_current_request"),
+        ampsMax = charge.int("charge_current_request_max"),
+        powerKw = charge.int("charger_power"),
+        addedKwh = charge.num("charge_energy_added"),
+        portOpen = charge.flag("charge_port_door_open"),
+        locked = vehicle.flag("locked"),
+        climateOn = climate.flag("is_climate_on"),
+        insideC = climate.num("inside_temp"),
+        outsideC = climate.num("outside_temp"),
+        setC = climate.num("driver_temp_setting"),
+        minC = climate.num("min_avail_temp") ?: 15.0,
+        maxC = climate.num("max_avail_temp") ?: 28.0,
+        defrost = climate.flag("is_front_defroster_on"),
+        keeper = climate.text("climate_keeper_mode")?.let { m -> Keeper.entries.firstOrNull { it.api == m } },
+        overheat = climate.text("cabin_overheat_protection")?.let { m -> Overheat.entries.firstOrNull { it.api == m } },
+        overheatAt = climate.text("cop_activation_temperature")?.let { m -> OverheatAt.entries.firstOrNull { it.api == m } },
+        mediaTitle = media.text("now_playing_title") ?: media.text("now_playing_station"),
+        mediaArtist = media.text("now_playing_artist"),
+        mediaPlaying = media.text("media_playback_status")?.let { it == "Playing" },
+        volume = media.num("audio_volume")?.let { Math.round(it).toInt() },
+        volumeMax = media.num("audio_volume_max")?.toInt() ?: 10,
+        seats = Seat.entries.filter { !it.rear || rearHeaters }
+            .mapNotNull { seat -> climate.int(seat.field)?.let { seat to it } }.toMap(),
+        wheelHeat = climate.flag("steering_wheel_heater"),
+        doorsOpen = doors,
+        trunkOpen = open("rt"),
+        frunkOpen = open("ft"),
+        windowsOpen = if (windows.isEmpty()) null else windows.any { it },
+        sentry = vehicle.flag("sentry_mode"),
+        odometerMiles = vehicle.num("odometer"),
+        version = vehicle.text("car_version")?.substringBefore(' '),
+        update = software.text("version")?.takeIf { updateStatus != null },
+        updateReady = updateStatus == "available",
+        tiresBar = listOf("fl", "fr", "rl", "rr").map { vehicle.num("tpms_pressure_$it") },
+        tireWarning = listOf("fl", "fr", "rl", "rr").any {
+            vehicle.flag("tpms_soft_warning_$it") == true || vehicle.flag("tpms_hard_warning_$it") == true
+        },
+        position = drive.num("latitude")?.let { lat ->
+            drive.num("longitude")?.let { lon -> Position(lat, lon, drive.optLong("gps_as_of").takeIf { it > 0 } ?: nowSeconds()) }
+        },
+        rightHandDrive = rightHand,
+        miles = gui.text("gui_distance_units")?.startsWith("km") != true,
+        fahrenheit = gui.text("gui_temperature_units") != "C",
+        psi = gui.text("gui_tirepressure_units")?.lowercase() != "bar",
+    )
+}
+
+sealed interface Command {
+    data object Lock : Command
+    data object Unlock : Command
+    data class Climate(val on: Boolean) : Command
+    data class Temperature(val celsius: Double) : Command
+    data class Defrost(val on: Boolean) : Command
+    data class SeatHeat(val seat: Seat, val level: Int) : Command
+    data class WheelHeat(val on: Boolean) : Command
+    data class Keep(val mode: Keeper) : Command
+    data class OverheatProtection(val mode: Overheat) : Command
+    data class OverheatFrom(val at: OverheatAt) : Command
+
+    /** Plays if paused and pauses if playing; the car offers no separate commands. */
+    data object MediaToggle : Command
+    data object MediaNext : Command
+    data object MediaPrevious : Command
+    data class Volume(val level: Int) : Command
+    data class Charge(val start: Boolean) : Command
+    data class ChargeLimit(val percent: Int) : Command
+    data class Amps(val amps: Int) : Command
+    data class Port(val open: Boolean) : Command
+
+    /** Opens the trunk, or closes it on a car with a powered one. */
+    data object Trunk : Command
+
+    /** Opens the front trunk. It can only be closed by hand. */
+    data object Frunk : Command
+    data class Windows(val vent: Boolean) : Command
+    data class Sentry(val on: Boolean) : Command
+    data object Flash : Command
+    data object Honk : Command
+
+    /** Lets the car be driven without a key for two minutes. */
+    data object Start : Command
+    data object InstallUpdate : Command
+}
+
+/** What the car should look like once [c] has gone through, shown until the next real reading. */
+fun CarState.after(c: Command): CarState = when (c) {
+    Command.Lock -> copy(locked = true)
+    Command.Unlock -> copy(locked = false)
+    is Command.Climate -> copy(climateOn = c.on, keeper = if (c.on) keeper else Keeper.OFF, defrost = if (c.on) defrost else false)
+    is Command.Temperature -> copy(setC = c.celsius)
+    is Command.Defrost -> copy(defrost = c.on, climateOn = if (c.on) true else climateOn)
+    is Command.SeatHeat -> copy(seats = seats + (c.seat to c.level))
+    is Command.WheelHeat -> copy(wheelHeat = c.on)
+    is Command.Keep -> copy(keeper = c.mode, climateOn = if (c.mode != Keeper.OFF) true else climateOn)
+    is Command.OverheatProtection -> copy(overheat = c.mode)
+    is Command.OverheatFrom -> copy(overheatAt = c.at)
+    Command.MediaToggle -> copy(mediaPlaying = mediaPlaying?.not())
+    is Command.Volume -> copy(volume = c.level)
+    Command.MediaNext, Command.MediaPrevious -> this
+    is Command.Charge -> copy(charging = if (c.start) Charging.STARTING else Charging.STOPPED)
+    is Command.ChargeLimit -> copy(chargeLimit = c.percent)
+    is Command.Amps -> copy(amps = c.amps)
+    is Command.Port -> copy(portOpen = c.open)
+    Command.Trunk -> copy(trunkOpen = trunkOpen?.not())
+    Command.Frunk -> copy(frunkOpen = true)
+    is Command.Windows -> copy(windowsOpen = c.vent)
+    is Command.Sentry -> copy(sentry = c.on)
+    Command.InstallUpdate -> copy(updateReady = false)
+    Command.Flash, Command.Honk, Command.Start -> this
+}
+
+/**
+ * One reading of the car: the `response` object of `vehicle_data`, the time it describes in epoch seconds,
+ * and whether the car was asleep, in which case the reading is Tesla's last saved one.
+ */
+class Reading(val data: JSONObject, val at: Long, val asleep: Boolean)
+
+/** The car is asleep or out of reach; nothing was read or done. */
+class Asleep : Exception("The car is asleep")
+
+/** Something the person can act on, already worded for the screen. */
+class CarError(message: String) : Exception(message)
+
+/** The seam between the app and Tesla: swap the implementation to change how the car is reached. */
+interface CarLink {
+    /** The VIN of the car to show: the first on the account. */
+    suspend fun vin(): String
+
+    /** Reads the car without ever waking it. Throws [Asleep] if it is asleep and nothing is saved for it. */
+    suspend fun state(vin: String): Reading
+
+    /** Asks the car to wake. True once it is online. */
+    suspend fun wake(vin: String): Boolean
+
+    /** Throws [Asleep] if the car has to be woken first. */
+    suspend fun send(vin: String, command: Command)
+}

@@ -1,0 +1,204 @@
+package com.kongeskog.car
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.util.Base64
+import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import java.io.File
+import org.json.JSONObject
+
+/**
+ * What survives between launches: the credentials and login, the last reading of the car, and the command
+ * sessions. Anything secret is stored encrypted by [Vault] and kept decrypted only in memory.
+ */
+object Store {
+    private lateinit var prefs: SharedPreferences
+    private var inbox: File? = null
+    private val secrets = HashMap<String, String>()
+
+    private const val REFRESH = "refresh"
+    private const val ACCESS = "access"
+    private const val SECRET = "client_secret"
+    private const val COMMAND_KEY = "command_key"
+    private const val POSITION = "position"
+
+    fun init(c: Context) {
+        prefs = c.getSharedPreferences("car", Context.MODE_PRIVATE)
+        // Only adb and this app can reach this folder. tools/tesla.py leaves credentials and logins here.
+        inbox = c.getExternalFilesDir(null)
+        val edit = prefs.edit()
+        for (name in listOf(REFRESH, ACCESS, SECRET, COMMAND_KEY, POSITION)) {
+            // Versions before the vault kept these readable; move any that are left.
+            prefs.getString(name, null)?.let {
+                edit.putString("sealed_$name", Vault.seal(it)).remove(name)
+                secrets[name] = it
+            }
+            prefs.getString("sealed_$name", null)?.let { sealed -> Vault.open(sealed)?.let { secrets[name] = it } }
+        }
+        edit.apply()
+        clientId = prefs.getString("client_id", "").orEmpty()
+        locationAllowed = prefs.getBoolean("location_allowed", false)
+        hasSecret = !secrets[SECRET].isNullOrBlank()
+    }
+
+    private fun secret(name: String) = secrets[name].orEmpty()
+
+    private fun SharedPreferences.Editor.seal(name: String, value: String): SharedPreferences.Editor {
+        if (value.isBlank()) {
+            secrets.remove(name)
+            remove("sealed_$name")
+        } else {
+            secrets[name] = value
+            putString("sealed_$name", Vault.seal(value))
+        }
+        return this
+    }
+
+    /** The Tesla developer app's client ID. Not a secret, and what decides whether the app is set up. */
+    var clientId by mutableStateOf("")
+        private set
+
+    /** Whether there is a client secret, for the settings screen; the secret itself is never shown. */
+    var hasSecret by mutableStateOf(false)
+        private set
+    val clientSecret get() = secret(SECRET)
+
+    /** The key that signs commands, as the base64 body of its PKCS#8 file; empty if none was set up. */
+    val commandKey get() = secret(COMMAND_KEY)
+
+    /** Changing the credentials changes the account, so everything that came with the old ones goes. */
+    fun saveCredentials(id: String, secret: String) {
+        clientId = id.trim()
+        hasSecret = secret.isNotBlank()
+        prefs.edit().putString("client_id", clientId).seal(SECRET, secret.trim()).seal(REFRESH, "").seal(ACCESS, "").seal(POSITION, "")
+            .remove("access_expiry").remove("vin").remove("reading").remove("reading_at").remove("paired").commit()
+    }
+
+    val refreshToken get() = secret(REFRESH)
+    val accessToken get() = secret(ACCESS)
+
+    /** Epoch seconds after which [accessToken] is no good. */
+    val accessExpiry get() = prefs.getLong("access_expiry", 0)
+
+    /** Refresh tokens are single use, so the new one is on disk before this returns. */
+    fun saveTokens(access: String, expiry: Long, refresh: String?) {
+        val edit = prefs.edit().seal(ACCESS, access).putLong("access_expiry", expiry)
+        if (!refresh.isNullOrBlank()) edit.seal(REFRESH, refresh)
+        edit.commit()
+    }
+
+    /** A new owner sign-in, or with an empty [refresh] the end of one. Everything that came with the old one goes. */
+    fun signIn(refresh: String) {
+        prefs.edit().seal(REFRESH, refresh).seal(ACCESS, "").seal(POSITION, "")
+            .remove("access_expiry").remove("vin").remove("paired").commit()
+    }
+
+    /** Whether the sign-in lets the app see where the car is. */
+    var locationAllowed by mutableStateOf(false)
+        private set
+
+    fun saveScopes(scopes: List<String>) {
+        locationAllowed = "vehicle_location" in scopes
+        prefs.edit().putBoolean("location_allowed", locationAllowed).apply()
+    }
+
+    /** The last place the car reported, kept apart from the reading because Tesla's saved copy has none. */
+    fun position(): Position? = try {
+        secret(POSITION).takeIf { it.isNotBlank() }?.let { JSONObject(it) }?.let { Position(it.getDouble("lat"), it.getDouble("lon"), it.getLong("at")) }
+    } catch (e: Exception) {
+        null
+    }
+
+    fun savePosition(p: Position) {
+        prefs.edit().seal(POSITION, JSONObject().put("lat", p.latitude).put("lon", p.longitude).put("at", p.at).toString()).apply()
+    }
+
+    val usageMonth get() = prefs.getString("usage_month", "").orEmpty()
+    val usageSpent get() = prefs.getFloat("usage_spent", 0f).toDouble()
+
+    fun saveUsage(month: String, spent: Double) {
+        prefs.edit().putString("usage_month", month).putFloat("usage_spent", spent.toFloat()).apply()
+    }
+
+    var vin: String
+        get() = prefs.getString("vin", "").orEmpty()
+        set(v) = prefs.edit().putString("vin", v).apply()
+
+    /** Whether Tesla has said this app's key is on the car, so it is asked once and not before every command. */
+    var paired: Boolean
+        get() = prefs.getBoolean("paired", false)
+        set(v) = prefs.edit().putBoolean("paired", v).apply()
+
+    /**
+     * Takes what the PC left over adb, if anything, and removes the files: `setup.json` with the client ID,
+     * client secret and command key, and `token.json` with a login. True if anything was taken.
+     */
+    fun takeDelivery(): Boolean {
+        var taken = false
+        fun take(name: String, use: (JSONObject) -> Unit) {
+            val file = inbox?.let { File(it, name) }?.takeIf { it.exists() } ?: return
+            try {
+                use(JSONObject(file.readText()))
+                taken = true
+            } catch (e: Exception) {
+                Log.w("Car", "could not take $name left by the PC: $e")
+            } finally {
+                file.delete()
+            }
+        }
+        take("setup.json") { o ->
+            val id = o.getString("client_id")
+            // A different account starts clean. The same one, or the first one, keeps any login there is.
+            if (clientId.isNotBlank() && id != clientId) saveCredentials(id, o.optString("client_secret")) else {
+                clientId = id
+                hasSecret = o.optString("client_secret").isNotBlank()
+                prefs.edit().putString("client_id", id).seal(SECRET, o.optString("client_secret")).commit()
+            }
+            prefs.edit().seal(COMMAND_KEY, o.optString("command_key")).commit()
+        }
+        take("token.json") { o -> signIn(o.getString("refresh_token")) }
+        return taken
+    }
+
+    /** The last `vehicle_data` reading and when it was fetched, in epoch seconds. */
+    fun reading(): Pair<JSONObject, Long>? = try {
+        prefs.getString("reading", null)?.let { JSONObject(it) to prefs.getLong("reading_at", 0) }
+    } catch (e: Exception) {
+        null
+    }
+
+    /** Saved without the car's position, which is kept encrypted on its own. */
+    fun saveReading(o: JSONObject, at: Long) {
+        o.remove("drive_state")
+        prefs.edit().putString("reading", o.toString()).putLong("reading_at", at).apply()
+    }
+
+    private fun b64(b: ByteArray) = Base64.encodeToString(b, Base64.NO_WRAP)
+    private fun unb64(s: String) = Base64.decode(s, Base64.NO_WRAP)
+
+    fun session(vin: String, domain: Int): SessionState? = try {
+        prefs.getString("session_${vin}_$domain", null)?.let { JSONObject(it) }?.let {
+            SessionState(
+                unb64(it.getString("public")), unb64(it.getString("epoch")), it.getInt("counter"),
+                it.getInt("clock"), it.getLong("zero"), it.getBoolean("detached"),
+            )
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    fun saveSession(vin: String, domain: Int, s: SessionState?) {
+        val key = "session_${vin}_$domain"
+        if (s == null) {
+            prefs.edit().remove(key).apply()
+            return
+        }
+        val o = JSONObject().put("public", b64(s.vehiclePublic)).put("epoch", b64(s.epoch)).put("counter", s.counter)
+            .put("clock", s.clockTime).put("zero", s.timeZero).put("detached", s.detached)
+        // commit, not apply: a counter that is reused after a crash would be rejected by the car.
+        prefs.edit().putString(key, o.toString()).commit()
+    }
+}

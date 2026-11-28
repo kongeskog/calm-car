@@ -1,0 +1,234 @@
+<img src="docs/icon.svg" width="96" alt="Calm Car icon" align="right">
+<br/>
+
+# Calm Car
+
+A Tesla remote for the [Mudita Kompakt](https://mudita.com/), designed for its E Ink screen: black on white, no
+animation, nothing running in the background. It reads the car when you open it and does what you tap, and
+otherwise leaves both the phone and the car alone.
+
+Calm Car is an independent project. It is not made by, affiliated with or endorsed by Tesla or Mudita. It talks
+to Tesla's official [Fleet API](https://developer.tesla.com/docs/fleet-api) with a developer app that you
+create yourself, so nobody else sits between you and your car.
+
+<p>
+  <img src="docs/screenshots/home.png" width="240" alt="Home: battery, range, quick actions">
+  <img src="docs/screenshots/climate.png" width="240" alt="Climate">
+  <img src="docs/screenshots/charging.png" width="240" alt="Charging">
+</p>
+<p>
+  <img src="docs/screenshots/controls.png" width="240" alt="Controls">
+  <img src="docs/screenshots/seats.png" width="240" alt="Seat heaters">
+  <img src="docs/screenshots/location.png" width="240" alt="Location">
+</p>
+<p>
+  <img src="docs/screenshots/media.png" width="240" alt="Media">
+  <img src="docs/screenshots/car.png" width="240" alt="Car details">
+</p>
+
+The screenshots show the built-in demo car.
+
+## What it does
+
+- **Home:** battery, range and a charge bar with the limit marked (tap it for Charging); one line for
+  anything out of the ordinary (a door, trunk or window open, charging, sentry, an update); and four one-tap
+  icon buttons for lock, climate, charge port and trunk. The icon is the state: the lock is drawn open when
+  the car is unlocked, and a heavier border marks what is on or open.
+- **Climate:** inside and outside temperature, on and off, set temperature, defrost, seat and steering wheel
+  heaters, keep-on, dog and camp modes, cabin overheat protection and the temperature it steps in at.
+- **Charging:** status, start and stop, power and energy added, charge limit, charging current, charge port.
+- **Controls:** trunk, frunk, windows, sentry, flash lights, honk, remote start, and media (play or pause,
+  previous, next, volume).
+- **Location:** where the car last said it was and how long ago, with Open in Maps. A maps app that takes
+  `geo:` links opens on the spot. Mudita's Maps takes no links, so for it the coordinates are copied and Maps
+  is opened to paste them into its search.
+- **More** (the gear): odometer, tire pressures, software version, installing a waiting update, the Tesla
+  account, and what the month has cost so far.
+
+How it behaves:
+
+- **One tap, no questions**, except for the three things that cannot be undone from the phone: opening the
+  frunk, remote start, and installing an update.
+- **A control shows its own progress.** While a command is on its way its button shows `· · ·` and the others
+  wait; a switch moves at once and falls back if the car refuses. A few seconds later the car is read once,
+  quietly, to show what it really did.
+- **Steppers send once.** Tapping plus five times sends one command, a moment after the last tap.
+- **A sleeping car stays asleep.** The app then shows Tesla's last saved reading with its age. `Wake` in the
+  status line wakes it; sending a command wakes it too.
+- **A spending brake.** Tesla bills by request; the app keeps count and stops short of the monthly credit.
+
+Reading, waking, location and sign-in were developed against one 2021 Model 3. Every command's encoding is
+checked byte for byte against Tesla's format, but not every command has been sent to a real car, and other
+models may report things this app does not expect. Use it with that in mind.
+
+## Install
+
+Download the APK from the [latest release](../../releases/latest) and install it with
+`adb install Calm-Car-1.0.0.apk`. It contains no keys or credentials of any kind.
+
+Opened as it comes, it shows a demo car so you can look around. To use it with your own car, set it up with
+Tesla once, as below. That part needs a computer with `adb`, `python3` and `openssl`, and this repository
+checked out.
+
+## Set up with Tesla
+
+Tesla lets owners use Fleet API with their own cars through a developer app of their own. There are four
+things to get in place: a developer app (a client ID and secret), a key pair for commands, a sign-in, and the
+key paired with the car.
+
+### 1. Create a Tesla developer app
+
+1. Your Tesla account needs a verified email and multi-factor authentication.
+2. Go to [developer.tesla.com](https://developer.tesla.com), sign in, and create an application. It asks for a
+   name, a description and what you will use it for; "personal use with my own vehicle" is a truthful answer.
+3. Fill in the form like this:
+
+   | Field | Value |
+   |---|---|
+   | OAuth grant type | Authorization Code and Machine-to-Machine |
+   | Allowed origin URL | `https://<your domain>`: where you will host the public key, see step 2 |
+   | Allowed redirect URI | `http://localhost:8765/callback` |
+   | Allowed return URL | leave empty |
+   | Scopes | Vehicle Information, Vehicle Location, Vehicle Commands, Vehicle Charging Management |
+
+   Machine-to-Machine on its own is not enough: that kind of token cannot see the cars of a personal account.
+4. Tesla gives you a **client ID** and a **client secret**. Put them in a file called `local.properties` in
+   this folder. It is gitignored.
+
+   ```properties
+   tesla.client_id=...
+   tesla.client_secret=...
+   tesla.domain=<your domain>
+   tesla.redirect=http://localhost:8765/callback
+   tesla.region=na
+   ```
+
+   Use `eu` for the region if your account is in Europe, the Middle East or Africa.
+
+### 2. Make the command key and host its public half
+
+Commands to the car are signed with a private key that only you hold. The car accepts them once it has the
+matching public key, which Tesla fetches from your domain.
+
+1. `tools/tesla.py key` makes `command-key.pem` (private, gitignored, the only copy) and
+   `com.tesla.3p.public-key.pem` (public).
+2. Host the public file, unchanged, at exactly
+
+   ```
+   https://<your domain>/.well-known/appspecific/com.tesla.3p.public-key.pem
+   ```
+
+   Any static host works: a domain of your own, or a free site on a service such as Vercel, Netlify or
+   GitHub Pages. It has to stay there for as long as you use the app. The car's approval screen shows this
+   domain, so pick a name you are happy to see there.
+3. `tools/tesla.py register` tells Tesla about the domain, in both of its regions. If it says the domain must
+   match the allowed origin, the change on Tesla's side may need a minute to take effect.
+
+### 3. Give the phone its credentials and sign in
+
+1. Install the app and connect the phone over USB.
+2. `tools/tesla.py provision` hands the client ID, client secret and command key to the phone. The app takes
+   them in when next opened and stores them encrypted. (Without a computer, the client ID and secret can be
+   typed in under the gear, then Tesla account; commands still need the key from the computer.)
+3. In the app, tap **Sign in**. Tesla's page opens in the phone's browser. Tick the permissions, tap Allow,
+   and go back to Calm Car. If the phone's browser cannot manage Tesla's page, `tools/tesla.py login` does the
+   same in the computer's browser and passes the result to the phone.
+
+The app can now read your car. The sign-in lasts as long as the app is opened at least once every three
+months.
+
+### 4. Pair the key with the car
+
+Until the car has the public key, commands answer "This app's key is not paired with the car".
+
+On a phone that has the official Tesla app and works as a phone key for the car, open
+
+```
+https://tesla.com/_ak/<your domain>
+```
+
+and approve the request, with the car in reach and awake. `tools/tesla.py pair` opens that link on the
+connected phone for you. The key then appears in the car under Locks, where it can also be removed.
+
+### What is secret
+
+| File | Notes |
+|---|---|
+| `command-key.pem` | Anyone with it can command the car once it is paired. It is the only copy outside the phone. |
+| `local.properties` | The client ID and secret. |
+| `token.json` | Exists only between a computer sign-in and handing over to the phone. |
+
+All three are gitignored, and none is built into the app. On the phone, the command key, client secret,
+sign-in and the car's last position are encrypted with a key held in the Android Keystore, which cannot leave
+the phone.
+
+## Cost and battery
+
+Tesla bills Fleet API by request and gives each account a $10 monthly credit. The app keeps its own estimate
+(the gear, then Cost this month) and stops before the credit runs out.
+
+| Request | Price | When the app makes it |
+|---|---|---|
+| Is the car online, is the key paired, Tesla's saved reading | free | freely |
+| Live reading, position included | $0.002 | on opening the app if the car is awake, on Update, once after a command |
+| Command | $0.001 | on a tap; a stepper sends once however many taps |
+| Wake | $0.02 | only on Wake, on Update for a sleeping car, or for a command to a sleeping car |
+
+- At $9 the app stops live readings and wakes and shows Tesla's free saved reading; the last dollar is kept
+  for commands, so looking at the car can never use up the means to lock it. At $10 commands stop too.
+- The estimate counts this phone's requests only, by calendar month, at the prices above. Check them against
+  [Tesla's own](https://developer.tesla.com/docs/fleet-api/billing-and-limits).
+- Nothing runs in the background and nothing polls, on the phone or against the car. The app has no service,
+  no alarm and no permission but internet access. A sleeping car is left asleep, which is also what keeps its
+  own battery from draining.
+
+## Tesla's best practices
+
+How the app follows [Tesla's list](https://developer.tesla.com/docs/fleet-api/getting-started/best-practices):
+
+- **No polling.** The car is read when the app comes to the front, when asked, and once after a command.
+- **Connectivity first.** Whether the car is online is asked (free) before any billed request: a live
+  reading, a command, or a wake. A car that is already up is not sent a wake.
+- **Key presence first.** Before the first command, Tesla is asked (free) whether the app's key is on the car,
+  so a command the car must reject is not sent.
+- **Fresh tokens.** A token within a minute of expiry is renewed before use, one renewal at a time.
+- **Secrets.** Nothing secret is in the app or the repository; see above.
+- **After a timeout.** A command that got no answer is never resent; the car is read again and the screen says
+  the car may still have acted. Only rejections, where the car did nothing, are retried.
+- **All regions.** `tools/tesla.py register` registers the domain in both North America and Europe.
+
+## Build
+
+```bash
+gradle assembleRelease            # app/build/outputs/apk/release/app-release.apk
+gradle testReleaseUnitTest        # protocol test vectors, command encodings, parsing
+```
+
+It needs JDK 17 and the Android SDK (platform 35, build-tools 34.0.0). Without a `keystore.properties` (see
+`keystore.properties.example`) the build is signed with the debug key.
+
+`adb shell am start -n com.kongeskog.car/.MainActivity --ez demo true` shows the demo car for one launch on a
+phone that is set up with a real one, without touching anything stored.
+
+## Keeping up with Tesla
+
+- **Commands** use Tesla's Vehicle Command Protocol. Its definitions in `app/src/main/proto` are Tesla's own
+  files, unchanged (Apache-2.0, see `LICENSE` there). `tools/update-protos.sh` pulls the current ones;
+  `UPSTREAM` records the commit they came from.
+- **`Protocol.kt`** is the signing and session logic, following `protocol.md` in
+  [teslamotors/vehicle-command](https://github.com/teslamotors/vehicle-command). `ProtocolTest` runs that
+  document's test vectors.
+- **`Fleet.kt`** holds every Fleet API URL, and `parseState` in `Model.kt` every JSON field name.
+- **`CarLink`** in `Model.kt` is the seam: another way of reaching the car is another implementation of it.
+
+## Not done
+
+- One car only: the first on the account.
+- No charging or preconditioning schedules, valet mode, speed limit, PIN to drive or nearby chargers.
+- No boombox: Tesla's command protocol has no message for it. No HomeLink.
+- No Bluetooth: commands need a data connection, and there is no walk-up unlock.
+
+## License
+
+Apache License 2.0; see [LICENSE](LICENSE). The protocol definitions in `app/src/main/proto` are Tesla's, also
+under Apache 2.0.

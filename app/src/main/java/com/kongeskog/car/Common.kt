@@ -1,0 +1,437 @@
+package com.kongeskog.car
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Remove
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.mudita.mmd.components.buttons.OutlinedButtonMMD
+import com.mudita.mmd.components.divider.HorizontalDividerMMD
+import com.mudita.mmd.components.switcher.SwitchMMD
+import com.mudita.mmd.components.text.TextMMD
+import com.mudita.mmd.components.top_app_bar.TopAppBarMMD
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+
+/** False while the app is in the background, so nothing fetches or redraws off-screen. */
+val LocalResumed = compositionLocalOf { true }
+
+/** Compact age such as "3h ago". Computed when a screen draws; it never ticks. */
+fun ago(epochSeconds: Long): String {
+    val m = ((nowSeconds() - epochSeconds) / 60).coerceAtLeast(0)
+    return when {
+        m < 1 -> "just now"
+        m < 60 -> "${m}m ago"
+        m < 1440 -> "${m / 60}h ago"
+        else -> "${m / 1440}d ago"
+    }
+}
+
+fun CarState.degrees(celsius: Double?): String = when {
+    celsius == null -> "–"
+    fahrenheit -> "${(celsius * 9 / 5 + 32).roundToInt()}°"
+    celsius * 2 % 2 == 0.0 -> "${celsius.roundToInt()}°"
+    else -> "%.1f°".format(celsius)
+}
+
+fun CarState.distance(miles: Double?): String = when {
+    miles == null -> "–"
+    this.miles -> "%,d mi".format(miles.roundToInt())
+    else -> "%,d km".format((miles * 1.609344).roundToInt())
+}
+
+fun CarState.range(): String = distance(rangeMiles)
+
+/** Two tyres on one axle, such as "40 · 39 psi". */
+fun CarState.pressures(first: Int): String {
+    fun one(bar: Double?) = when {
+        bar == null -> "–"
+        psi -> "${(bar * 14.5038).roundToInt()}"
+        else -> "%.1f".format(bar)
+    }
+    return "${one(tiresBar.getOrNull(first))} · ${one(tiresBar.getOrNull(first + 1))} ${if (psi) "psi" else "bar"}"
+}
+
+fun duration(minutes: Int) = if (minutes >= 60) "${minutes / 60}h ${minutes % 60}m" else "${minutes}m"
+
+fun CarState.chargingText(): String = when (charging) {
+    Charging.CHARGING -> minutesToFull?.takeIf { it > 0 }?.let { "Charging · ${duration(it)} left" } ?: "Charging"
+    Charging.STARTING -> "Starting"
+    Charging.COMPLETE -> "Charged"
+    Charging.STOPPED -> "Plugged in"
+    Charging.NO_POWER -> "No power"
+    Charging.DISCONNECTED -> "Not plugged in"
+    Charging.UNKNOWN -> "–"
+}
+
+/** What deserves a glance on the home screen, most pressing first. */
+fun CarState.notices(): List<String> = buildList {
+    when (doorsOpen.size) {
+        0 -> {}
+        1 -> add("${doorsOpen[0]} open")
+        else -> add("${doorsOpen.size} doors open")
+    }
+    if (trunkOpen == true) add("Trunk open")
+    if (frunkOpen == true) add("Frunk open")
+    if (windowsOpen == true) add("Windows open")
+    if (tireWarning) add("Check tires")
+    if (pluggedIn) add(chargingText())
+    if (sentry == true) add("Sentry on")
+    if (updateReady) add("Update ready")
+}
+
+fun CarState.seatName(seat: Seat): String = when (seat) {
+    Seat.FRONT_LEFT -> if (rightHandDrive) "Passenger" else "Driver"
+    Seat.FRONT_RIGHT -> if (rightHandDrive) "Driver" else "Passenger"
+    Seat.REAR_LEFT -> "Rear left"
+    Seat.REAR_MIDDLE -> "Rear middle"
+    Seat.REAR_RIGHT -> "Rear right"
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun AppBar(title: String, onBack: (() -> Unit)? = null, actions: @Composable () -> Unit = {}) {
+    TopAppBarMMD(
+        title = { TextMMD(title, style = MaterialTheme.typography.titleLarge, maxLines = 1) },
+        navigationIcon = {
+            if (onBack != null) IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back")
+            }
+        },
+        actions = { actions() },
+    )
+}
+
+/** Static centred message, with an optional way forward. */
+@Composable
+fun Note(text: String, modifier: Modifier = Modifier, action: String? = null, onAction: () -> Unit = {}) {
+    Column(
+        modifier.fillMaxSize().padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        TextMMD(text, Modifier.fillMaxWidth(), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
+        if (action != null) {
+            Spacer(Modifier.height(16.dp))
+            WideButton(action, onClick = onAction)
+        }
+    }
+}
+
+/** Outlined: a full-width black fill is slow to draw on e-ink and leaves a ghost behind. */
+@Composable
+fun WideButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+    OutlinedButtonMMD(onClick, modifier.fillMaxWidth().height(56.dp), enabled = enabled) {
+        TextMMD(text, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+    }
+}
+
+/** The mark a control wears while its command is on the way. Still, not spinning: e-ink redraws cost. */
+const val WAITING = "· · ·"
+
+/** With [busy] the label gives way to [WAITING] without the button changing size. */
+@Composable
+fun SmallButton(text: String, enabled: Boolean = true, busy: Boolean = false, onClick: () -> Unit) {
+    OutlinedButtonMMD(onClick, Modifier.height(48.dp), enabled = enabled, contentPadding = PaddingValues(horizontal = 16.dp)) {
+        Box(contentAlignment = Alignment.Center) {
+            TextMMD(text, Modifier.alpha(if (busy) 0f else 1f), style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+            if (busy) TextMMD(WAITING, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, maxLines = 1)
+        }
+    }
+}
+
+/** Every row is this tall, so the lines between them land in the same places on every screen. */
+val RowHeight = 64.dp
+
+/**
+ * One line of a screen: an optional icon, a label, and whatever sits at its right edge. With [onClick] the
+ * whole row is the target and gets a chevron.
+ */
+@Composable
+fun LineRow(
+    label: String,
+    bold: Boolean = false,
+    icon: ImageVector? = null,
+    onClick: (() -> Unit)? = null,
+    trailing: @Composable () -> Unit = {},
+) {
+    Row(
+        Modifier.fillMaxWidth().height(RowHeight).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != null) {
+            Icon(icon, null, Modifier.size(24.dp))
+            Spacer(Modifier.width(16.dp))
+        }
+        TextMMD(
+            label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, maxLines = 1,
+            overflow = TextOverflow.Ellipsis, fontWeight = if (bold) FontWeight.Bold else null,
+        )
+        trailing()
+        if (onClick != null) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null)
+    }
+    HorizontalDividerMMD(thickness = 1.dp)
+}
+
+@Composable
+fun Value(text: String) = TextMMD(text, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+
+/**
+ * A state with the one button that changes it, such as "Trunk" with "Open". One tap sends [command]; the
+ * button shows that it is on its way, and every other control waits until the car has answered.
+ */
+@Composable
+fun ActionRow(label: String, action: String?, command: Command, bold: Boolean = false, icon: ImageVector? = null) {
+    LineRow(label, bold, icon) {
+        if (action != null) SmallButton(action, Repo.busy == null, busy = Repo.pending == command) { Repo.run(command) }
+    }
+}
+
+/**
+ * Something that is simply on or off. The switch moves the moment it is tapped and falls back if the car
+ * refuses. [on] is what the car reports; null when it has not said.
+ */
+@Composable
+fun SwitchRow(label: String, on: Boolean?, bold: Boolean = false, icon: ImageVector? = null, command: (Boolean) -> Command) {
+    val wanted = listOf(true, false).firstOrNull { command(it) == Repo.pending }
+    LineRow(label, bold, icon) {
+        if (wanted != null) {
+            TextMMD(WAITING, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, maxLines = 1)
+            Spacer(Modifier.width(16.dp))
+        }
+        SwitchMMD(
+            checked = wanted ?: (on == true), onCheckedChange = { Repo.run(command(it)) },
+            enabled = Repo.busy == null && on != null,
+        )
+    }
+}
+
+/**
+ * Like [ActionRow], for the few things that cannot be undone from the phone: the button turns the row into
+ * a question first.
+ */
+@Composable
+fun ConfirmRow(label: String, action: String?, question: String, command: Command, bold: Boolean = false, icon: ImageVector? = null) {
+    var asking by remember { mutableStateOf(false) }
+    if (asking && action != null) {
+        LineRow(question, bold = true) {
+            SmallButton("No") { asking = false }
+            Spacer(Modifier.width(8.dp))
+            SmallButton(action, Repo.busy == null) {
+                asking = false
+                Repo.run(command)
+            }
+        }
+    } else {
+        LineRow(label, bold, icon) {
+            if (action != null) SmallButton(action, Repo.busy == null, busy = Repo.pending == command) { asking = true }
+        }
+    }
+}
+
+/**
+ * One of the home screen's quick actions: a large icon that is the button, with what it shows underneath.
+ * The icon is the state (a closed or an open lock), and a heavier border marks something that is on or open.
+ * One tap sends [command].
+ */
+@Composable
+fun QuickAction(icon: ImageVector, caption: String, active: Boolean, command: Command, modifier: Modifier = Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        OutlinedButtonMMD(
+            onClick = { Repo.run(command) }, modifier = Modifier.fillMaxWidth().height(56.dp), enabled = Repo.busy == null,
+            contentPadding = PaddingValues(0.dp), border = BorderStroke(if (active) 3.dp else 1.dp, Color.Black),
+        ) {
+            if (Repo.pending == command) {
+                TextMMD(WAITING, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, maxLines = 1)
+            } else {
+                Icon(icon, caption, Modifier.size(28.dp))
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        // Smaller than body text so that "Port open" fits a quarter of the screen; the icon carries the meaning.
+        TextMMD(
+            caption, fontSize = 14.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip,
+            fontWeight = if (active) FontWeight.Bold else null,
+        )
+    }
+}
+
+/** One of a set of choices. The chosen one is bold with a tick; tapping another sends [command]. */
+@Composable
+fun ChoiceRow(label: String, chosen: Boolean, command: Command) {
+    val sending = Repo.pending == command
+    Row(
+        Modifier.fillMaxWidth().height(RowHeight).clickable(enabled = Repo.busy == null && !chosen) { Repo.run(command) }
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TextMMD(
+            label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, maxLines = 1,
+            fontWeight = if (chosen || sending) FontWeight.Bold else null,
+        )
+        when {
+            sending -> TextMMD(WAITING, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, maxLines = 1)
+            chosen -> Icon(Icons.Outlined.Check, "Chosen")
+        }
+    }
+    HorizontalDividerMMD(thickness = 1.dp)
+}
+
+/** Minus, the value, plus. The value keeps a fixed width so the buttons never move. */
+@Composable
+fun Stepper(value: String, enabled: Boolean, onLess: () -> Unit, onMore: () -> Unit) {
+    val padding = PaddingValues(0.dp)
+    OutlinedButtonMMD(onLess, Modifier.size(48.dp), enabled = enabled, contentPadding = padding) {
+        Icon(Icons.Outlined.Remove, "Less")
+    }
+    TextMMD(
+        value, Modifier.width(80.dp), textAlign = TextAlign.Center, maxLines = 1,
+        style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+    )
+    OutlinedButtonMMD(onMore, Modifier.size(48.dp), enabled = enabled, contentPadding = padding) {
+        Icon(Icons.Outlined.Add, "More")
+    }
+}
+
+/**
+ * A value being dialled in with a [Stepper]. It starts at what the car has ([actual]); once the taps stop
+ * for a moment, [send] goes out with where it ended, so five taps are one command. If the command fails,
+ * it falls back to what the car has.
+ */
+@Composable
+fun <T> dialled(actual: T, send: (T) -> Unit): MutableState<T> {
+    val wanted = remember(actual, Repo.settled) { mutableStateOf(actual) }
+    LaunchedEffect(wanted.value, actual) {
+        if (wanted.value != actual) {
+            delay(1500)
+            send(wanted.value)
+        }
+    }
+    return wanted
+}
+
+/**
+ * The battery as a thin outlined bar, with a tick where charging will stop. Thin on purpose: a large black
+ * area is slow to draw on e-ink and ghosts when it changes.
+ */
+@Composable
+fun BatteryBar(percent: Int, limit: Int?, modifier: Modifier = Modifier) {
+    Canvas(modifier.fillMaxWidth().height(14.dp)) {
+        val line = 2.dp.toPx()
+        val corner = CornerRadius(3.dp.toPx())
+        drawRoundRect(Color.Black, Offset(line / 2, line / 2), Size(size.width - line, size.height - line), corner, Stroke(line))
+        val inner = size.width - 4 * line
+        drawRect(Color.Black, Offset(2 * line, 2 * line), Size(inner * percent.coerceIn(0, 100) / 100f, size.height - 4 * line))
+        if (limit != null && limit in 1..99) {
+            val x = 2 * line + inner * limit / 100f
+            // White under black, so the tick shows whether it falls on the filled part or the empty one.
+            drawLine(Color.White, Offset(x, line), Offset(x, size.height - line), 3 * line)
+            drawLine(Color.Black, Offset(x, 0f), Offset(x, size.height), line)
+        }
+    }
+}
+
+/**
+ * One quiet line at the foot of every screen: what is happening, what went wrong, or how old the reading
+ * is. A sleeping car is never woken just to look at it, so waking it is a button here.
+ */
+@Composable
+fun StatusLine() {
+    val busy = Repo.busy
+    val text = busy ?: Repo.problem ?: Repo.fetchedAt?.let {
+        if (Repo.asleep) "Asleep · as of ${ago(it)}" else "Updated ${ago(it)}"
+    }.orEmpty()
+    HorizontalDividerMMD(thickness = 1.dp)
+    Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        TextMMD(
+            if (Repo.demo) "Demo · $text" else text, Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyMedium, maxLines = 2,
+        )
+        if (Repo.asleep && busy == null) SmallButton("Wake") { Repo.refresh(wake = true) }
+    }
+}
+
+/**
+ * Shows [position] in a maps app, and returns what to tell the person, if anything.
+ *
+ * A maps app that takes the standard `geo:` link opens right on the spot. Mudita's own Maps takes no link
+ * of any kind (every form was tried on the phone), but its search understands coordinates, so for it the
+ * coordinates are put on the clipboard and Maps is opened to paste them into.
+ */
+fun openInMaps(context: Context, position: Position, name: String): String? {
+    val at = "%.5f, %.5f".format(java.util.Locale.US, position.latitude, position.longitude)
+    try {
+        val link = "geo:${position.latitude},${position.longitude}?q=${position.latitude},${position.longitude}(${Uri.encode(name)})"
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        return null
+    } catch (e: Exception) {
+        // No maps app that takes links: fall through to Mudita's.
+    }
+    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Car", at))
+    val maps = context.packageManager.getLaunchIntentForPackage("com.mudita.maps") ?: return "Copied. No maps app found."
+    context.startActivity(maps.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    return "Copied. Paste into the Maps search."
+}
+
+/** The frame every screen about the car shares: a title, rows, and the status line pinned to the foot. */
+@Composable
+fun CarScreen(title: String, onBack: () -> Unit, rows: @Composable (car: CarState, idle: Boolean) -> Unit) {
+    val car = Repo.car
+    Column(Modifier.fillMaxSize()) {
+        AppBar(title, onBack)
+        if (car == null) {
+            Note("Nothing to show")
+        } else {
+            rows(car, Repo.busy == null)
+            Spacer(Modifier.weight(1f))
+            StatusLine()
+        }
+    }
+}

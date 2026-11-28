@@ -1,0 +1,29 @@
+# build output
+.gradle/
+.kotlin/
+build/
+app/build/
+dist/
+
+# machine-specific, and the Tesla client id and secret
+local.properties
+
+# the key that signs commands to the car, and the login token: never commit these
+command-key.pem
+token.json
+
+# signing key and its passwords: never commit these
+*.keystore
+*.jks
+keystore.properties
+personal/
+
+# Vercel project link
+.vercel/
+
+# the public half of the command key and the site that hosts it: yours, not the project's
+com.tesla.3p.public-key.pem
+site/
+
+# Python cache
+__pycache__/

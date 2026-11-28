@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Car's icon: a side view of a saloon, in a rounded square like Mudita's own app icons. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFFF" android:pathData="M25.67,0H82.33A25.67,25.67 0 0 1 108,25.67V82.33A25.67,25.67 0 0 1 82.33,108H25.67A25.67,25.67 0 0 1 0,82.33V25.67A25.67,25.67 0 0 1 25.67,0Z" />
+    <path android:fillColor="#000000" android:fillType="evenOdd" android:pathData="M25.67,0H82.33A25.67,25.67 0 0 1 108,25.67V82.33A25.67,25.67 0 0 1 82.33,108H25.67A25.67,25.67 0 0 1 0,82.33V25.67A25.67,25.67 0 0 1 25.67,0ZM25.67,3.33A22.33,22.33 0 0 0 3.33,25.67V82.33A22.33,22.33 0 0 0 25.67,104.67H82.33A22.33,22.33 0 0 0 104.67,82.33V25.67A22.33,22.33 0 0 0 82.33,3.33Z" />
+    <path android:strokeColor="#000000" android:strokeWidth="3.6" android:strokeLineCap="round"
+        android:strokeLineJoin="round" android:fillColor="#00000000"
+        android:pathData="M29,65H24V57Q24,53 30,52L40,50Q47,41 56,41H64Q71,41 77,50Q84,52 84,57V65H79M45,65H63M41,50H77" />
+    <path android:strokeColor="#000000" android:strokeWidth="3.6" android:fillColor="#00000000"
+        android:pathData="M37,59A6,6 0 1 0 37,71A6,6 0 1 0 37,59ZM71,59A6,6 0 1 0 71,71A6,6 0 1 0 71,59Z" />
+</vector>

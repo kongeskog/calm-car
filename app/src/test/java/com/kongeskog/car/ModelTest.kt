@@ -1,0 +1,159 @@
+package com.kongeskog.car
+
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
+private fun Command.hex() = encode().payload.hex()
+
+class ModelTest {
+    /** Byte-for-byte what Tesla's own client sends for each command. */
+    @Test fun commandsEncodeAsTeslaSendsThem() {
+        assertEquals("1001", Command.Lock.hex())
+        // Unlock is the enum's zero value; it must still be written out or the message is empty.
+        assertEquals("1000", Command.Unlock.hex())
+        assertEquals("1014", Command.Start.hex())
+        assertEquals("22022801", Command.Trunk.hex())
+        assertEquals("22023001", Command.Frunk.hex())
+        assertEquals("120452020801", Command.Climate(true).hex())
+        assertEquals("12025200", Command.Climate(false).hex())
+        // 21 °C for both seats, as 32-bit floats, plus the level field Tesla's client always sets.
+        assertEquals("1210720e" + "2a021a00" + "350000a841" + "3d0000a841", Command.Temperature(21.0).hex())
+        assertEquals("120462020801", Command.Defrost(true).hex())
+        assertEquals("1209a20206" + "0a042a003a00", Command.SeatHeat(Seat.FRONT_LEFT, 3).hex())
+        assertEquals("1209a20206" + "0a0412006200", Command.SeatHeat(Seat.REAR_RIGHT, 0).hex())
+        assertEquals("12046a020801", Command.WheelHeat(true).hex())
+        assertEquals("1205e202020802", Command.Keep(Keeper.DOG).hex())
+        assertEquals("1203e20200", Command.Keep(Keeper.OFF).hex())
+        assertEquals("12079203" + "0408011001", Command.OverheatProtection(Overheat.FAN).hex())
+        assertEquals("12059204020803", Command.OverheatFrom(OverheatAt.HIGH).hex())
+        assertEquals("12027a00", Command.MediaToggle.hex())
+        assertEquals("12039a0100", Command.MediaNext.hex())
+        assertEquals("1203a20100", Command.MediaPrevious.hex())
+        assertEquals("12043202" + "1200", Command.Charge(true).hex())
+        assertEquals("12043202" + "2a00", Command.Charge(false).hex())
+        assertEquals("12042a02" + "0850", Command.ChargeLimit(80).hex())
+        assertEquals("1205da02020820", Command.Amps(32).hex())
+        assertEquals("1203f20300", Command.Port(true).hex())
+        assertEquals("1203ea0300", Command.Port(false).hex())
+        assertEquals("12059202021a00", Command.Windows(vent = true).hex())
+        assertEquals("12059202022200", Command.Windows(vent = false).hex())
+        assertEquals("1205f201020801", Command.Sentry(true).hex())
+        assertEquals("1203d20100", Command.Flash.hex())
+        assertEquals("1203da0100", Command.Honk.hex())
+        assertEquals("1203ea0100", Command.InstallUpdate.hex())
+    }
+
+    @Test fun locksAndTrunksGoToTheSecurityDomainAndTheRestToInfotainment() {
+        listOf(Command.Lock, Command.Unlock, Command.Start, Command.Trunk, Command.Frunk).forEach {
+            assertEquals(2, it.encode().domain.number)
+        }
+        assertEquals(3, Command.Port(true).encode().domain.number)
+    }
+
+    /** Every infotainment command must split for detached encryption: two envelopes and nothing outside them. */
+    @Test fun everyInfotainmentCommandSplits() {
+        listOf(
+            Command.Climate(false), Command.Temperature(20.0), Command.Defrost(false), Command.SeatHeat(Seat.REAR_MIDDLE, 2),
+            Command.WheelHeat(false), Command.Keep(Keeper.CAMP), Command.OverheatProtection(Overheat.OFF), Command.Charge(true),
+            Command.ChargeLimit(90), Command.Amps(16), Command.Port(false), Command.Windows(true), Command.Sentry(false),
+            Command.Flash, Command.Honk, Command.InstallUpdate, Command.OverheatFrom(OverheatAt.LOW), Command.MediaToggle,
+            Command.MediaNext, Command.MediaPrevious, Command.Volume(4),
+        ).forEach { splitCommand(it.encode().payload, 2) }
+    }
+
+    private val sample get() = parseState(JSONObject(Demo.SAMPLE))
+
+    @Test fun readsAVehicleDataResponse() {
+        val car = sample
+        assertEquals("Demo", car.name)
+        assertEquals(72, car.battery)
+        assertEquals(Charging.CHARGING, car.charging)
+        assertEquals(true, car.locked)
+        assertEquals("215 mi", car.range())
+        assertEquals("64°", car.degrees(car.insideC))
+        assertEquals("Charging · 1h 20m left", car.chargingText())
+        assertEquals(32, car.amps)
+        assertEquals(Keeper.OFF, car.keeper)
+        assertEquals(Overheat.ON, car.overheat)
+        assertEquals(5, car.seats.size)
+        assertEquals(false, car.trunkOpen)
+        assertEquals(false, car.windowsOpen)
+        assertEquals("28,394 mi", car.distance(car.odometerMiles))
+        assertEquals("2026.20.6.1", car.version)
+        assertEquals("2026.44.1", car.update)
+        assertTrue(car.updateReady)
+        assertEquals("40 · 40 psi", car.pressures(0))
+        assertEquals("39 · 38 psi", car.pressures(2))
+        assertEquals(listOf("Charging · 1h 20m left", "Update ready"), car.notices())
+    }
+
+    @Test fun metricUnitsAndOpenThings() {
+        val o = JSONObject(Demo.SAMPLE)
+        o.getJSONObject("gui_settings").put("gui_distance_units", "km/hr").put("gui_temperature_units", "C").put("gui_tirepressure_units", "Bar")
+        o.getJSONObject("vehicle_state").put("df", 1).put("pr", 1).put("rt", 1).put("rp_window", 2).put("tpms_soft_warning_fl", true)
+        o.getJSONObject("vehicle_config").put("rear_seat_heaters", 0)
+        val car = parseState(o)
+        assertEquals("345 km", car.range())
+        assertEquals("17.5°", car.degrees(car.insideC))
+        assertEquals("2.8 · 2.7 bar", car.pressures(0))
+        assertEquals(listOf("Driver door", "Rear right door"), car.doorsOpen)
+        assertEquals(2, car.seats.size)
+        assertEquals(listOf("2 doors open", "Trunk open", "Windows open", "Check tires"), car.notices().take(4))
+    }
+
+    @Test fun missingFieldsStayUnknown() {
+        val car = parseState(JSONObject("""{"vin":"X","charge_state":{"battery_level":null},"vehicle_state":{}}"""))
+        assertNull(car.battery)
+        assertNull(car.locked)
+        assertNull(car.windowsOpen)
+        assertNull(car.update)
+        assertEquals(Charging.UNKNOWN, car.charging)
+        assertEquals("Car", car.name)
+        assertEquals("–", car.range())
+        assertTrue(car.seats.isEmpty())
+        assertTrue(car.notices().isEmpty())
+        // With nothing from the car, the units fall back to miles and Fahrenheit.
+        assertEquals("70°", car.degrees(21.0))
+    }
+
+    /** After a command, what the screen shows straight away must agree with what the car then reports. */
+    @Test fun whatIsShownAfterACommandMatchesTheCar() = runBlocking {
+        val demo = Demo()
+        demo.wake("")
+        var shown = parseState(demo.state("").data)
+        listOf(
+            Command.Unlock, Command.Climate(true), Command.Temperature(22.5), Command.SeatHeat(Seat.FRONT_LEFT, 2),
+            Command.WheelHeat(true), Command.Keep(Keeper.DOG), Command.OverheatProtection(Overheat.FAN), Command.ChargeLimit(90),
+            Command.Amps(16), Command.Port(false), Command.Trunk, Command.Frunk, Command.Windows(true), Command.Sentry(true),
+            Command.Defrost(true), Command.OverheatFrom(OverheatAt.LOW), Command.MediaToggle, Command.Volume(7), Command.MediaNext,
+        ).forEach { command ->
+            demo.send("", command)
+            shown = shown.after(command)
+            assertEquals("after $command", parseState(demo.state("").data), shown)
+        }
+    }
+}
+
+class UsageTest {
+    @Test fun onlyTeslasBilledRequestsCount() {
+        assertEquals(Usage.Kind.READ, Usage.kind("/api/1/vehicles/X/vehicle_data?endpoints=charge_state"))
+        assertEquals(Usage.Kind.COMMAND, Usage.kind("/api/1/vehicles/X/signed_command"))
+        assertEquals(Usage.Kind.WAKE, Usage.kind("/api/1/vehicles/X/wake_up"))
+        // Free: the list, the online check, the saved copy, and the pairing check.
+        assertNull(Usage.kind("/api/1/vehicles"))
+        assertNull(Usage.kind("/api/1/vehicles/X"))
+        assertNull(Usage.kind("/api/1/vehicles/X/vehicle_data_cached"))
+        assertNull(Usage.kind("/api/1/vehicles/fleet_status"))
+    }
+
+    @Test fun positionIsReadFromALiveReading() {
+        val car = parseState(JSONObject(Demo.SAMPLE))
+        assertEquals(Position(48.8584, 2.2945, 1795900000), car.position)
+        assertNull(parseState(JSONObject("""{"vin":"X"}""")).position)
+    }
+}
