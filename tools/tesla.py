@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """One-time Tesla setup for Calm Car, run on the PC. Standard library only.
 
+    tools/tesla.py doctor     go through the setup and say what is in place and what is missing; changes nothing
     tools/tesla.py check      test the client ID and secret, and say whether they alone can see the car
     tools/tesla.py key        make the key that signs commands, and print where its public half must be hosted
     tools/tesla.py host       put the public half online on a free Vercel site and note its domain;
@@ -333,7 +334,53 @@ def cmd_check(values):
     print("Command key paired:", "yes" if status.get("key_paired_vins") else "no")
 
 
-COMMANDS = {"check": cmd_check, "provision": cmd_provision, "key": cmd_key, "host": cmd_host, "register": cmd_register, "login": cmd_login, "push": cmd_push, "pair": cmd_pair}
+def public_hex():
+    """This project's public key as Tesla prints it: the uncompressed point in hex."""
+    der = subprocess.run(["openssl", "pkey", "-in", str(KEY), "-pubout", "-outform", "DER"], capture_output=True, check=True).stdout
+    return der[-65:].hex()
+
+
+def cmd_doctor(values):
+    """Goes through the setup step by step and says what is in place. Reads only; changes nothing."""
+    def line(ok, text, hint=""):
+        print(("  ok   " if ok else "  --   ") + text + (f"\n         {hint}" if hint and not ok else ""))
+        return ok
+
+    print("On this computer")
+    creds = line(bool(values.get("tesla.client_id") and values.get("tesla.client_secret")),
+                 "client ID and secret in local.properties", "From your app on developer.tesla.com.")
+    key = line(KEY.exists(), f"{KEY.name}", "Run 'tools/tesla.py key'.")
+    if key:
+        fresh = subprocess.run(["openssl", "pkey", "-in", str(KEY), "-pubout"], capture_output=True, text=True).stdout
+        line(PUBLIC.exists() and PUBLIC.read_text().split() == fresh.split(), f"{PUBLIC.name} belongs to that key", "Run 'tools/tesla.py key'.")
+    domain = values.get("tesla.domain", "")
+    print("Online")
+    online = line(bool(domain) and key and hosted(domain), f"public key served at {domain or '(no tesla.domain)'}", "Run 'tools/tesla.py host'.")
+    if creds:
+        try:
+            token = partner_token(values)
+        except SystemExit as e:
+            token = None
+            line(False, "Tesla accepts the client ID and secret", str(e).splitlines()[0])
+        if token:
+            line(True, "Tesla accepts the client ID and secret")
+            if online:
+                url = base(values) + "/api/1/partner_accounts/public_key?domain=" + urllib.parse.quote(domain)
+                try:
+                    seen = call("GET", url, token=token).get("response", {}).get("public_key", "")
+                except SystemExit:
+                    seen = ""
+                line(seen.lower() == public_hex(), "domain registered with Tesla, with this key",
+                     "Set the app's Allowed origin URL to the domain, then run 'tools/tesla.py register'.")
+    print("On the phone")
+    serial = phone()
+    if line(serial is not None, "Kompakt connected over adb", "Connect it and allow USB debugging."):
+        packages = adb("-s", serial, "shell", "pm", "list", "packages", PACKAGE).stdout.decode()
+        line(f"package:{PACKAGE}" in packages, "app installed", "Install the APK from the latest release.")
+        print("  The app's own Tesla account page (the gear) shows the rest: sign-in and the key on the car.")
+
+
+COMMANDS = {"doctor": cmd_doctor, "check": cmd_check, "provision": cmd_provision, "key": cmd_key, "host": cmd_host, "register": cmd_register, "login": cmd_login, "push": cmd_push, "pair": cmd_pair}
 
 if __name__ == "__main__":
     args = sys.argv[1:]

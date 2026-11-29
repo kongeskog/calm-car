@@ -83,6 +83,9 @@ Tesla lets owners use Fleet API with their own cars through a developer app of t
 things to get in place: a developer app (a client ID and secret), a key pair for commands, a sign-in, and the
 key paired with the car.
 
+At any point, `tools/tesla.py doctor` goes through the setup and says what is in place and what is missing.
+It only reads.
+
 ### 1. Create a Tesla developer app
 
 1. Your Tesla account needs a verified email and multi-factor authentication.
