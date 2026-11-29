@@ -104,11 +104,12 @@ fun HomeScreen(open: (Page) -> Unit) {
 private fun QuickActions(car: CarState) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         val tile = Modifier.weight(1f)
-        val unlocked = car.locked == false
-        QuickAction(
-            if (unlocked) Icons.Outlined.LockOpen else Icons.Outlined.Lock, if (unlocked) "Unlocked" else "Locked",
-            unlocked, if (unlocked) Command.Lock else Command.Unlock, tile,
-        )
+        // When the car has not said whether it is locked, the button locks: the one that can do no harm.
+        when (car.locked) {
+            true -> QuickAction(Icons.Outlined.Lock, "Locked", false, Command.Unlock, tile)
+            false -> QuickAction(Icons.Outlined.LockOpen, "Unlocked", true, Command.Lock, tile)
+            null -> QuickAction(Icons.Outlined.Lock, "Lock", false, Command.Lock, tile)
+        }
         val warm = car.climateOn == true
         // Off, the caption is how warm the cabin is now; on, what it is heading for.
         QuickAction(
@@ -371,7 +372,9 @@ fun BluetoothScreen(onBack: () -> Unit) {
 /** Which of the account's cars the app shows. Only offered when there is more than one. */
 @Composable
 fun CarsScreen(onBack: () -> Unit) {
-    LaunchedEffect(Unit) { Repo.loadCars() }
+    // Asked once the app is free: a reading may still be under way when the page opens.
+    val idle = Repo.busy == null
+    LaunchedEffect(idle) { if (idle && Repo.cars.isEmpty()) Repo.loadCars() }
     Column(Modifier.fillMaxSize()) {
         AppBar("Cars", onBack)
         Repo.cars.forEach { car ->

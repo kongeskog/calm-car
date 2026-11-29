@@ -35,7 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,6 +62,7 @@ import com.mudita.mmd.components.text.TextMMD
 import com.mudita.mmd.components.top_app_bar.TopAppBarMMD
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 
 /** False while the app is in the background, so nothing fetches or redraws off-screen. */
 val LocalResumed = compositionLocalOf { true }
@@ -357,26 +358,54 @@ fun Stepper(value: String, enabled: Boolean, onLess: () -> Unit, onMore: () -> U
 }
 
 /**
- * A value being dialled in with a [Stepper]. It starts at what the car has ([actual]); once the taps stop
- * for a moment, [send] goes out with where it ended, so five taps are one command. If the command fails,
- * it falls back to what the car has.
+ * A value being dialled in with a [Stepper]. Read and write it like a variable; writing marks it as waiting
+ * to be sent.
+ */
+class Dial<T>(initial: T) {
+    var value by mutableStateOf(initial)
+        internal set
+
+    /** True from a tap until what was dialled has been handed over, or turned out to need no sending. */
+    internal var waiting by mutableStateOf(false)
+
+    operator fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>): T = value
+
+    operator fun setValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>, new: T) {
+        value = new
+        waiting = true
+    }
+}
+
+/**
+ * A value dialled in with a [Stepper]. It shows what the car has ([actual]) until tapped. Once the taps stop
+ * for a moment, [send] goes out once with where they ended, so five taps are one command.
+ *
+ * Only a tap ever causes a send. When the car's own value changes, or a command fails, the dial follows the
+ * car again; it never sends to "correct" the car. Leaving the page before the pause is up sends what was
+ * dialled, once.
  */
 @Composable
-fun <T> dialled(actual: T, send: (T) -> Unit): MutableState<T> {
-    val wanted = remember(actual, Repo.settled) { mutableStateOf(actual) }
-    LaunchedEffect(wanted.value, actual) {
-        if (wanted.value != actual) {
-            delay(1500)
-            send(wanted.value)
+fun <T> dialled(actual: T, send: (T) -> Unit): Dial<T> {
+    val dial = remember { Dial(actual) }
+    val car = rememberUpdatedState(actual)
+    val sender = rememberUpdatedState(send)
+    // With nothing waiting, the dial is simply the car's value, including after a command that failed.
+    LaunchedEffect(actual, Repo.settled) { if (!dial.waiting) dial.value = actual }
+    LaunchedEffect(dial.value, dial.waiting) {
+        if (!dial.waiting) return@LaunchedEffect
+        delay(1500)
+        // One thing at a time: a value dialled while another command is on its way goes when that is over.
+        snapshotFlow { Repo.busy }.first { it == null }
+        dial.waiting = false
+        if (dial.value != car.value) sender.value(dial.value)
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            if (dial.waiting && dial.value != car.value) sender.value(dial.value)
+            dial.waiting = false
         }
     }
-    // Leaving the page before the pause is up still sends what was dialled, so nothing is silently dropped.
-    val latest = rememberUpdatedState(actual)
-    val sender = rememberUpdatedState(send)
-    DisposableEffect(wanted) {
-        onDispose { if (wanted.value != latest.value) sender.value(wanted.value) }
-    }
-    return wanted
+    return dial
 }
 
 /**

@@ -30,8 +30,12 @@ object Store {
     private const val POSITION = "position"
     private const val BLUETOOTH_KEY = "bluetooth_key"
 
+    @Volatile private var ready = false
+
+    /** Safe to call from anywhere, more than once: the screen and the charge alarm can both start the app. */
+    @Synchronized
     fun init(c: Context) {
-        if (::prefs.isInitialized) return
+        if (ready) return
         app = c.applicationContext
         prefs = c.getSharedPreferences("car", Context.MODE_PRIVATE)
         // Only adb and this app can reach this folder. tools/tesla.py leaves credentials and logins here.
@@ -49,8 +53,9 @@ object Store {
         clientId = prefs.getString("client_id", "").orEmpty()
         locationAllowed = prefs.getBoolean("location_allowed", false)
         chargeNotices = prefs.getBoolean("charge_notices", false)
-        bluetoothAdded = prefs.getBoolean("bluetooth_added", false)
+        bluetoothCar = prefs.getString("bluetooth_car", "").orEmpty()
         buzz = prefs.getBoolean("buzz", true)
+        ready = true
         hasSecret = !secrets[SECRET].isNullOrBlank()
     }
 
@@ -79,8 +84,13 @@ object Store {
     /** The key that signs commands, as the base64 body of its PKCS#8 file; empty if none was set up. */
     val commandKey get() = secret(COMMAND_KEY)
 
-    /** Changing the credentials changes the account, so everything that came with the old ones goes. */
+    /** A different client ID is a different account, so everything that came with the old one goes. The same ID only gets its secret replaced. */
     fun saveCredentials(id: String, secret: String) {
+        if (id.trim() == clientId && clientId.isNotBlank()) {
+            hasSecret = secret.isNotBlank()
+            prefs.edit().seal(SECRET, secret.trim()).commit()
+            return
+        }
         clientId = id.trim()
         hasSecret = secret.isNotBlank()
         prefs.edit().putString("client_id", clientId).seal(SECRET, secret.trim()).seal(REFRESH, "").seal(ACCESS, "").seal(POSITION, "")
@@ -103,7 +113,7 @@ object Store {
     /** A new owner sign-in, or with an empty [refresh] the end of one. Everything that came with the old one goes. */
     fun signIn(refresh: String) {
         prefs.edit().seal(REFRESH, refresh).seal(ACCESS, "").seal(POSITION, "")
-            .remove("access_expiry").remove("vin").remove("paired").commit()
+            .remove("access_expiry").remove("vin").remove("paired").remove("reading").remove("reading_at").commit()
     }
 
     /** Whether the sign-in lets the app see where the car is. */
@@ -133,13 +143,15 @@ object Store {
         prefs.edit().seal(BLUETOOTH_KEY, key).commit()
     }
 
-    /** Whether the car has been seen to accept the Bluetooth key. */
-    var bluetoothAdded by mutableStateOf(false)
-        private set
+    /** The VIN of the car that has been seen to accept the Bluetooth key; empty if none. */
+    private var bluetoothCar by mutableStateOf("")
+
+    /** Whether the car now being shown has this phone's Bluetooth key. Another car on the account does not. */
+    val bluetoothAdded get() = bluetoothCar.isNotBlank() && bluetoothCar == vin
 
     fun saveBluetoothAdded(added: Boolean) {
-        bluetoothAdded = added
-        prefs.edit().putBoolean("bluetooth_added", added).apply()
+        bluetoothCar = if (added) vin else ""
+        prefs.edit().putString("bluetooth_car", bluetoothCar).apply()
     }
 
     /** Whether the phone buzzes when a command is over. */
@@ -218,11 +230,11 @@ object Store {
         take("setup.json") { o ->
             val id = o.getString("client_id")
             // A different account starts clean. The same one, or the first one, keeps any login there is.
-            if (clientId.isNotBlank() && id != clientId) saveCredentials(id, o.optString("client_secret")) else {
+            if (clientId.isBlank()) {
                 clientId = id
-                hasSecret = o.optString("client_secret").isNotBlank()
-                prefs.edit().putString("client_id", id).seal(SECRET, o.optString("client_secret")).commit()
+                prefs.edit().putString("client_id", id).commit()
             }
+            saveCredentials(id, o.optString("client_secret"))
             prefs.edit().seal(COMMAND_KEY, o.optString("command_key")).commit()
         }
         take("token.json") { o -> signIn(o.getString("refresh_token")) }

@@ -1,5 +1,6 @@
 package com.kongeskog.car
 
+import android.media.AudioAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 
@@ -11,8 +12,11 @@ object Feedback {
     private fun buzz(pattern: LongArray) {
         if (!Store.buzz) return
         try {
-            // The plain form of vibrate: the one that takes attributes does not exist on Android 12.
-            Store.app.getSystemService(Vibrator::class.java)?.vibrate(VibrationEffect.createWaveform(pattern, -1))
+            // Marked as a notification so it still buzzes with the screen off, as after a slow wake in a pocket.
+            // (The newer form of vibrate that takes VibrationAttributes does not exist on Android 12.)
+            val use = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build()
+            @Suppress("DEPRECATION")
+            Store.app.getSystemService(Vibrator::class.java)?.vibrate(VibrationEffect.createWaveform(pattern, -1), use)
         } catch (e: Exception) {
             // A phone that cannot vibrate just stays quiet.
         }

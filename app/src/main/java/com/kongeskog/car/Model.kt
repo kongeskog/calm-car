@@ -210,6 +210,8 @@ fun parseState(o: JSONObject): CarState {
  */
 fun carryOver(saved: JSONObject, earlier: JSONObject?): JSONObject {
     if (earlier == null) return saved
+    // Never from another car: an account can have several.
+    if (saved.optString("vin").isBlank() || saved.optString("vin") != earlier.optString("vin")) return saved
     val was = earlier.optJSONObject("vehicle_state") ?: return saved
     val now = saved.optJSONObject("vehicle_state") ?: JSONObject().also { saved.put("vehicle_state", it) }
     for (key in listOf("odometer", "tpms_pressure_fl", "tpms_pressure_fr", "tpms_pressure_rl", "tpms_pressure_rr")) {

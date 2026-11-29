@@ -32,6 +32,7 @@ object Usage {
         if (Store.usageMonth != month()) counts = emptyMap()
     }
 
+    @Synchronized
     fun init() {
         counts = if (Store.usageMonth == month()) Kind.entries.associateWith { Store.usageCount(it.name) }.filterValues { it > 0 } else emptyMap()
         // Version 1.0 kept only a sum. Carry it over as the wakes and readings that would add up to it.
@@ -52,12 +53,21 @@ object Usage {
         else -> null
     }
 
+    /**
+     * True while a command is being carried out. The reserve is for commands, and a command to a sleeping car
+     * needs a wake first, so that wake may draw on it too. Looking at the car never may.
+     */
+    @Volatile var commanding = false
+
+    @Synchronized
     fun allows(kind: Kind): Boolean {
         current()
-        return spent + kind.price <= if (kind == Kind.COMMAND) BUDGET else BUDGET - RESERVE
+        val forCommand = kind == Kind.COMMAND || (kind == Kind.WAKE && commanding)
+        return spent + kind.price <= if (forCommand) BUDGET else BUDGET - RESERVE
     }
 
     /** Tesla bills every request it answers, refusals included. */
+    @Synchronized
     fun record(kind: Kind) {
         current()
         counts = counts + (kind to (counts[kind] ?: 0) + 1)

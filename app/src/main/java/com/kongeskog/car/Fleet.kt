@@ -10,6 +10,12 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
+/**
+ * One token renewal at a time in the whole app, not per [Fleet]: a refresh token works once, and the charge
+ * watch makes a [Fleet] of its own.
+ */
+private val tokens = Mutex()
+
 /** The login is gone or was never there. Signing in again happens on the PC. */
 class SignedOut : Exception("Not signed in")
 
@@ -21,7 +27,6 @@ class Fleet(
     private val base: String,
     private val key: CommandKey?,
 ) : CarLink {
-    private val tokens = Mutex()
 
     private suspend fun token(fresh: Boolean = false): String = tokens.withLock {
         if (!fresh && Store.accessToken.isNotBlank() && Store.accessExpiry > nowSeconds() + 60) return Store.accessToken
@@ -41,6 +46,8 @@ class Fleet(
         } catch (e: ApiError) {
             if (e.code == 400 || e.code == 401) {
                 if (refresh.isBlank()) throw CarError("Tesla rejected the client ID or secret")
+                // Someone else renewed in the meantime and this token was the one they spent: use theirs.
+                if (Store.refreshToken.isNotBlank() && Store.refreshToken != refresh) return Store.accessToken
                 // The refresh token was used up or revoked. It cannot be recovered from here.
                 Store.signIn("")
                 throw SignedOut()

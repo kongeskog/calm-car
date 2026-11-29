@@ -111,8 +111,11 @@ class ModelTest {
 
     @Test fun aSleepingCarKeepsItsOdometerAndTires() {
         val live = JSONObject(Demo.SAMPLE)
-        val saved = JSONObject("""{"vin":"X","vehicle_state":{"locked":false,"tpms_pressure_fl":2.0},"charge_state":{"battery_level":50}}""")
+        val text = """{"vin":"DEMO0000000000000","vehicle_state":{"locked":false,"tpms_pressure_fl":2.0},"charge_state":{"battery_level":50}}"""
+        val saved = JSONObject(text)
         val car = parseState(carryOver(saved, live))
+        // Nothing is carried from another car on the same account.
+        assertNull(parseState(carryOver(JSONObject(text).put("vin", "OTHER"), live)).odometerMiles)
         assertEquals("28,394 mi", car.distance(car.odometerMiles))
         // What the saved copy does carry wins over what was seen before.
         assertEquals("29 · 40 psi", car.pressures(0))

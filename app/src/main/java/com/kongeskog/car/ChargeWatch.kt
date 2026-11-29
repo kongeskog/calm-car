@@ -121,7 +121,8 @@ class ChargeReceiver : BroadcastReceiver() {
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                // A sample, for seeing what the notification looks like: adb shell am broadcast ... --ez sample true
+                // A sample, for seeing what the notification looks like. Only root can send it, so in practice an
+                // emulator: adb root; adb shell am broadcast -n com.kongeskog.car/.ChargeReceiver --ez sample true
                 if (intent.getBooleanExtra("sample", false)) ChargeWatch.tell(context.applicationContext, "Demo is charged", "At 80%, 238 mi.")
                 else withTimeout(25_000) { ChargeWatch.look(context.applicationContext) }
             } catch (e: Exception) {

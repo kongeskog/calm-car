@@ -70,7 +70,13 @@ object Login {
     private fun listen(server: ServerSocket, state: String) {
         try {
             while (true) {
-                val query = server.accept().use { answer(it) } ?: continue
+                val socket = server.accept()
+                // A browser may open a connection and say nothing, or drop it. That is not the answer; keep listening.
+                val query = try {
+                    socket.use { answer(it) }
+                } catch (e: Exception) {
+                    null
+                } ?: continue
                 finish(query, state)
                 return
             }

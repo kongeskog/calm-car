@@ -79,6 +79,8 @@ object Repo {
     /** Called when the app comes to the front: picks up a login left by the PC, then reads the car. */
     fun resume() {
         if (forced) return refreshDemo()
+        // A new month starts the cost count again, even if the app has been open since the last one.
+        Usage.init()
         if (Store.takeDelivery()) init()
         if (signedOut) return
         // Coming back within a minute shows what is already there.
@@ -234,6 +236,19 @@ object Repo {
 
     /** Sends [command], waking the car first if it has to. */
     fun run(command: Command) = attempt("Sending to the car", command) {
+        Usage.commanding = true
+        try {
+            carryOut(command)
+        } finally {
+            Usage.commanding = false
+        }
+    }
+
+    /** Whether [e] means the request never left: no name found, nothing listening, or no connection made in time. */
+    private fun neverSent(e: IOException) = e is java.net.UnknownHostException || e is java.net.ConnectException ||
+        (e is java.net.SocketTimeoutException && e.message?.contains("connect", ignoreCase = true) == true)
+
+    private suspend fun carryOut(command: Command) {
         val vin = vin()
         suspend fun wake() {
             busy = "Waking the car"
@@ -250,14 +265,14 @@ object Repo {
                 link.send(vin, command)
             }
         } catch (e: java.io.IOException) {
-            if (e is java.net.UnknownHostException || e is java.net.ConnectException) {
+            if (neverSent(e)) {
                 // Never reaching Tesla is plain: nothing was sent. If this phone's Bluetooth key is on the car
                 // and the command is one the car takes over Bluetooth, that is the way through with no signal.
                 if (!nearbyCan(command)) throw e
                 busy = "No signal. Trying Bluetooth"
                 Bluetooth.send(Store.app, vin, command)
                 car = car?.after(command)
-                return@attempt
+                return
             }
             // No answer does not mean nothing happened. Show what the car is really doing, and never resend.
             busy = "Reading the car"
