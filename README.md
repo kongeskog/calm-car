@@ -212,8 +212,9 @@ credit runs out.
 | Command | $0.001 | on a tap; a stepper sends once however many taps |
 | Wake | $0.02 | only on Wake, on Update for a sleeping car, or for a command to a sleeping car |
 
-- At $9 the app stops live readings and wakes and shows Tesla's free saved reading; the last dollar is kept
-  for commands, so looking at the car can never use up the means to lock it. At $10 commands stop too.
+- At $9 the app stops live readings and waking the car just to look at it, and shows Tesla's free saved
+  reading. The last dollar is kept for commands and the wakes they need, so looking at the car can never use
+  up the means to lock it. At $10 commands stop too.
 - The estimate counts this phone's requests only, by calendar month, at the prices above. Check them against
   [Tesla's own](https://developer.tesla.com/docs/fleet-api/billing-and-limits).
 - Nothing polls, on the phone or against the car, and nothing runs in the background unless you turn on
