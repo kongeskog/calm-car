@@ -57,6 +57,8 @@ How it behaves:
   wait; a switch moves at once and falls back if the car refuses. A few seconds later the car is read once,
   quietly, to show what it really did.
 - **Steppers send once.** Tapping plus five times sends one command, a moment after the last tap.
+- **A buzz when it is done.** One short buzz when the car has done what was asked, two when it has not, so
+  you can tap and look away. It can be turned off under the gear.
 - **A sleeping car stays asleep.** The app then shows Tesla's last saved reading with its age, keeping the
   odometer and tire pressures from the last live one. `Wake` in the status line wakes it; sending a command
   wakes it too.
@@ -200,7 +202,8 @@ car**. Expect rough edges.
 ## Cost and battery
 
 Tesla bills Fleet API by request and gives each account a $10 monthly credit. The app keeps its own estimate
-(the gear, then Cost this month) and stops before the credit runs out.
+(the gear, then Cost this month, which lists the readings, commands and wakes behind it) and stops before the
+credit runs out.
 
 | Request | Price | When the app makes it |
 |---|---|---|
