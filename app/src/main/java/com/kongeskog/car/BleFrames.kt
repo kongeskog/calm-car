@@ -1,0 +1,92 @@
+package com.kongeskog.car
+
+import com.google.protobuf.ByteString
+import com.tesla.generated.keys.Keys
+import com.tesla.generated.vcsec.Vcsec
+import java.security.MessageDigest
+
+/*
+ * The parts of talking to the car over Bluetooth that need no Bluetooth: names, framing, and the request to
+ * add a key. From "BLE" in protocol.md of teslamotors/vehicle-command, and that repository's Go client.
+ */
+
+/** The name the car advertises: `S`, the first eight bytes of the SHA-1 of its VIN in hex, `C`. */
+fun bleName(vin: String): String =
+    "S" + MessageDigest.getInstance("SHA-1").digest(vin.toByteArray()).take(8).joinToString("") { "%02x".format(it) } + "C"
+
+/** A message as it goes over the air: its length in two bytes, then the message, cut into [block]-sized writes. */
+fun bleChunks(message: ByteArray, block: Int): List<ByteArray> {
+    require(message.size <= BleFrames.LARGEST) { "message too long for the car" }
+    val framed = byteArrayOf((message.size shr 8).toByte(), message.size.toByte()) + message
+    return framed.asList().chunked(block.coerceAtLeast(1)).map { it.toByteArray() }
+}
+
+/** Puts incoming pieces back together into whole messages. [now] is a clock in milliseconds. */
+class BleFrames(private val now: () -> Long = System::currentTimeMillis) {
+    private var buffer = ByteArray(0)
+    private var last = 0L
+
+    /** Takes one piece as it arrives and returns every message it completes. */
+    fun take(piece: ByteArray): List<ByteArray> {
+        // A long silence means the rest of an unfinished message is never coming.
+        if (now() - last > STALE_MS) buffer = ByteArray(0)
+        last = now()
+        buffer += piece
+        val whole = ArrayList<ByteArray>()
+        while (buffer.size >= 2) {
+            val length = (buffer[0].toInt() and 0xff shl 8) or (buffer[1].toInt() and 0xff)
+            if (length > LARGEST) {
+                buffer = ByteArray(0)
+                break
+            }
+            if (buffer.size < 2 + length) break
+            whole += buffer.copyOfRange(2, 2 + length)
+            buffer = buffer.copyOfRange(2 + length, buffer.size)
+        }
+        return whole
+    }
+
+    companion object {
+        const val LARGEST = 1024
+        const val STALE_MS = 1000L
+    }
+}
+
+/**
+ * Asks the car to add [publicKey] as a driver's phone key. The car acts on it only when a key card is then
+ * tapped on the console, which is the proof that whoever asks may have a key. Unlike everything else, this
+ * goes to the car bare, not inside a routable message.
+ */
+fun addKeyRequest(publicKey: ByteArray): ByteArray {
+    val operation = Vcsec.WhitelistOperation.newBuilder()
+        .setAddKeyToWhitelistAndAddPermissions(
+            Vcsec.PermissionChange.newBuilder()
+                .setKey(Vcsec.PublicKey.newBuilder().setPublicKeyRaw(ByteString.copyFrom(publicKey)))
+                .setKeyRole(Keys.Role.ROLE_DRIVER),
+        )
+        .setMetadataForKey(Vcsec.KeyMetadata.newBuilder().setKeyFormFactor(Vcsec.KeyFormFactor.KEY_FORM_FACTOR_ANDROID_DEVICE))
+    val unsigned = Vcsec.UnsignedMessage.newBuilder().setWhitelistOperation(operation).build()
+    return Vcsec.ToVCSECMessage.newBuilder().setSignedMessage(
+        Vcsec.SignedMessage.newBuilder().setProtobufMessageAsBytes(unsigned.toByteString())
+            .setSignatureType(Vcsec.SignatureType.SIGNATURE_TYPE_PRESENT_KEY),
+    ).build().toByteArray()
+}
+
+/** What one answer from the car's security system means for a command sent over Bluetooth. */
+enum class BleAnswer { DONE, MORE, BUSY }
+
+/**
+ * The security system may answer a command up to three times. An empty answer is the last one and means
+ * done; one that only carries a status means more is coming, or that the car is busy. Throws [CarError] if
+ * the car refused.
+ */
+fun readBleAnswer(reply: ByteArray): BleAnswer {
+    val m = Vcsec.FromVCSECMessage.parseFrom(reply)
+    if (m.hasNominalError()) throw CarError("The car refused: ${words(m.nominalError.genericError.name.removePrefix("GENERICERROR_"))}")
+    if (!m.hasCommandStatus()) return BleAnswer.DONE
+    return when (m.commandStatus.operationStatus) {
+        Vcsec.OperationStatus_E.OPERATIONSTATUS_WAIT -> BleAnswer.BUSY
+        Vcsec.OperationStatus_E.OPERATIONSTATUS_ERROR -> throw CarError("The car could not do that")
+        else -> BleAnswer.MORE
+    }
+}

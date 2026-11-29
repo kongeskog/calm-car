@@ -182,3 +182,55 @@ class ChargeWatchTest {
 
     @Test fun aStaleReadingProvesNothing() = assertEquals(Verdict.Later(20), judgeCharge(charging, 90))
 }
+
+class BluetoothTest {
+    /** The example in Tesla's specification. */
+    @Test fun advertisedNameComesFromTheVin() = assertEquals("S1a87a5a75f3df858C", bleName("5YJS0000000000000"))
+
+    @Test fun messagesAreFramedAndCutToSize() {
+        val message = ByteArray(300) { it.toByte() }
+        val chunks = bleChunks(message, 128)
+        assertEquals(listOf(128, 128, 46), chunks.map { it.size })
+        assertEquals(1, chunks[0][0].toInt())
+        assertEquals(44, chunks[0][1].toInt())
+    }
+
+    @Test fun piecesAreJoinedBackIntoMessages() {
+        val frames = BleFrames { 0 }
+        val first = ByteArray(300) { it.toByte() }
+        val second = byteArrayOf(9, 8, 7)
+        val air = (bleChunks(first, 100) + bleChunks(second, 100)).reduce { a, b -> a + b }
+        // Delivered in pieces that do not line up with how they were sent.
+        val got = air.asList().chunked(77).flatMap { frames.take(it.toByteArray()) }
+        assertEquals(2, got.size)
+        assertTrue(got[0].contentEquals(first))
+        assertTrue(got[1].contentEquals(second))
+    }
+
+    @Test fun anAbandonedMessageDoesNotPoisonTheNext() {
+        var clock = 0L
+        val frames = BleFrames { clock }
+        assertTrue(frames.take(byteArrayOf(0, 10, 1, 2)).isEmpty())
+        clock = 5000
+        assertEquals(1, frames.take(byteArrayOf(0, 1, 42)).size)
+    }
+
+    @Test fun theAddKeyRequestCarriesTheKeyAsADriversPhoneKey() {
+        val key = ByteArray(65) { 4 }
+        val envelope = com.tesla.generated.vcsec.Vcsec.ToVCSECMessage.parseFrom(addKeyRequest(key))
+        assertEquals(com.tesla.generated.vcsec.Vcsec.SignatureType.SIGNATURE_TYPE_PRESENT_KEY, envelope.signedMessage.signatureType)
+        val operation = com.tesla.generated.vcsec.Vcsec.UnsignedMessage.parseFrom(envelope.signedMessage.protobufMessageAsBytes).whitelistOperation
+        assertTrue(operation.addKeyToWhitelistAndAddPermissions.key.publicKeyRaw.toByteArray().contentEquals(key))
+        assertEquals(com.tesla.generated.keys.Keys.Role.ROLE_DRIVER, operation.addKeyToWhitelistAndAddPermissions.keyRole)
+        assertEquals(com.tesla.generated.vcsec.Vcsec.KeyFormFactor.KEY_FORM_FACTOR_ANDROID_DEVICE, operation.metadataForKey.keyFormFactor)
+    }
+
+    @Test fun anEmptyAnswerIsTheLastOne() {
+        assertEquals(BleAnswer.DONE, readBleAnswer(ByteArray(0)))
+        val waiting = com.tesla.generated.vcsec.Vcsec.FromVCSECMessage.newBuilder().setCommandStatus(
+            com.tesla.generated.vcsec.Vcsec.CommandStatus.newBuilder()
+                .setOperationStatus(com.tesla.generated.vcsec.Vcsec.OperationStatus_E.OPERATIONSTATUS_WAIT),
+        ).build().toByteArray()
+        assertEquals(BleAnswer.BUSY, readBleAnswer(waiting))
+    }
+}

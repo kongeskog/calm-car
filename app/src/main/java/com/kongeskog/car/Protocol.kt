@@ -59,6 +59,15 @@ class CommandKey(private val private: ECPrivateKey) {
     }
 
     companion object {
+        /** A new key, as the base64 of its PKCS#8 form, for [parse]. */
+        fun generate(): String {
+            val pair = java.security.KeyPairGenerator.getInstance("EC").run {
+                initialize(java.security.spec.ECGenParameterSpec("secp256r1"))
+                generateKeyPair()
+            }
+            return Base64.getEncoder().encodeToString(pair.private.encoded)
+        }
+
         /** From the base64 body of a PKCS#8 PEM (`openssl genpkey -algorithm EC ...`). */
         fun parse(base64: String): CommandKey {
             val der = Base64.getDecoder().decode(base64.filterNot { it.isWhitespace() })
@@ -151,7 +160,10 @@ class SessionState(
 )
 
 /** A request ready to send, with what is needed to check its reply. */
-class Outgoing(val message: RoutableMessage, val uuid: ByteArray, val requestHash: ByteArray?)
+class Outgoing(val message: RoutableMessage, val uuid: ByteArray, val requestHash: ByteArray?) {
+    /** The return address in the request. Over Bluetooth the car talks unprompted too, and this picks out the answer. */
+    val address: ByteArray get() = message.fromDestination.routingAddress.toByteArray()
+}
 
 /**
  * An authenticated session with one domain of one car. Not thread safe: use one command at a time.
@@ -163,6 +175,11 @@ class Session(
     val domain: Domain,
     private val now: () -> Long,
     saved: SessionState? = null,
+    /**
+     * True when talking to the car directly over Bluetooth. Commands are then encrypted whole, as nobody
+     * in between needs to read them; through Tesla's servers the command's type has to stay readable.
+     */
+    private val direct: Boolean = false,
 ) {
     private var vehiclePublic: ByteArray? = saved?.vehiclePublic
     private var shared: ByteArray? = saved?.let { key.sharedKey(it.vehiclePublic) }
@@ -269,7 +286,18 @@ class Session(
         val m = envelope().setFlags(flags)
         val hash: ByteArray
 
-        if (detached) {
+        if (direct) {
+            val type = Signatures.SignatureType.SIGNATURE_TYPE_AES_GCM_PERSONALIZED_VALUE
+            val sealed = gcm(Cipher.ENCRYPT_MODE, k, nonce, sha256 { common(type, counter, expiresAt, flags) }, payload)
+            val tag = sealed.copyOfRange(payload.size, sealed.size)
+            m.setProtobufMessageAsBytes(ByteString.copyFrom(sealed, 0, payload.size))
+            signature.setAESGCMPersonalizedData(
+                Signatures.AES_GCM_Personalized_Signature_Data.newBuilder()
+                    .setEpoch(ByteString.copyFrom(epoch)).setNonce(ByteString.copyFrom(nonce)).setCounter(counter)
+                    .setExpiresAt(expiresAt).setTag(ByteString.copyFrom(tag)),
+            )
+            hash = byteArrayOf(type.toByte()) + tag
+        } else if (detached) {
             val (prefix, inner) = splitCommand(payload, if (domain == Domain.DOMAIN_INFOTAINMENT) 2 else 1)
             val type = Signatures.SignatureType.SIGNATURE_TYPE_AES_GCM_DETACHED_VALUE
             val aad = sha256 {

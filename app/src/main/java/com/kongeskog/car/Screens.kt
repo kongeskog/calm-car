@@ -39,7 +39,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,7 +56,7 @@ import com.mudita.mmd.components.divider.HorizontalDividerMMD
 import com.mudita.mmd.components.text.TextMMD
 import kotlin.math.roundToInt
 
-enum class Page { CLIMATE, SEATS, KEEP, OVERHEAT, CHARGING, CONTROLS, MEDIA, LOCATION, CAR, SETTINGS, KEYS }
+enum class Page { CLIMATE, SEATS, KEEP, OVERHEAT, CHARGING, CONTROLS, MEDIA, LOCATION, CAR, SETTINGS, KEYS, BLUETOOTH }
 
 @Composable
 fun HomeScreen(open: (Page) -> Unit) {
@@ -299,5 +303,59 @@ fun MediaScreen(onBack: () -> Unit) = CarScreen("Media", onBack) { car, idle ->
         }, {
             volume = volume?.let { (it + 1).coerceAtMost(car.volumeMax) }
         })
+    }
+}
+
+/**
+ * Experimental: locks and trunks straight over Bluetooth, for when there is no signal. Adding the phone's
+ * key takes a key card: ask the car here, tap the card on the console, then check.
+ */
+@Composable
+fun BluetoothScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val idle = Repo.busy == null
+    var allowed by remember { mutableStateOf(Bluetooth.granted(context)) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { allowed = Bluetooth.granted(context) }
+    @Composable
+    fun near(label: String, command: Command) =
+        SmallButton(label, idle, busy = Repo.pending == command) { Repo.runNearby(command) }
+    Column(Modifier.fillMaxSize()) {
+        AppBar("Bluetooth", onBack)
+        LineRow("Experimental", bold = true)
+        when {
+            !allowed -> LineRow("Permission") { SmallButton("Allow", idle) { ask.launch(Bluetooth.PERMISSIONS) } }
+            !Store.bluetoothAdded -> {
+                LineRow("1  Ask the car") {
+                    SmallButton("Ask", idle) {
+                        Repo.nearby("Asking the car") {
+                            Bluetooth.requestKey(Store.app, Store.vin)
+                            Repo.report("Now tap a key card on the console")
+                        }
+                    }
+                }
+                LineRow("2  Tap a key card")
+                LineRow("3  Check") {
+                    SmallButton("Check", idle) {
+                        Repo.nearby("Asking the car") {
+                            if (!Bluetooth.added(Store.app, Store.vin)) throw CarError("The car does not have the key yet")
+                            Store.saveBluetoothAdded(true)
+                        }
+                    }
+                }
+            }
+            else -> {
+                LineRow("Doors", icon = Icons.Outlined.Lock) {
+                    near("Lock", Command.Lock)
+                    Spacer(Modifier.width(8.dp))
+                    near("Unlock", Command.Unlock)
+                }
+                LineRow("Trunk", icon = Icons.Outlined.Luggage) { near("Open", Command.Trunk) }
+                LineRow("Frunk", icon = Icons.Outlined.Inventory2) { near("Open", Command.Frunk) }
+                LineRow("Drive", icon = Icons.Outlined.Key) { near("Start", Command.Start) }
+                LineRow("Phone key") { SmallButton("Forget", idle) { Store.saveBluetoothAdded(false) } }
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        StatusLine()
     }
 }

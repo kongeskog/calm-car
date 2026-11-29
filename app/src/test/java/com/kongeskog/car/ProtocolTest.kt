@@ -227,6 +227,30 @@ class ProtocolTest {
         assertEquals(MessageFault_E.MESSAGEFAULT_ERROR_INCORRECT_EPOCH, assertThrows(Fault::class.java) { s.open(out, reply) }.code)
     }
 
+    /** The worked example in the specification, nonce included, so the ciphertext and tag must match exactly. */
+    @Test fun bluetoothCommandMatchesTheSpecificationsExample() {
+        val s = Session(clientKey, vin, Domain.DOMAIN_INFOTAINMENT, { 1000 }, direct = true)
+        assertTrue(s.accept(sentHello(), hello()))
+        val out = s.authorize(hvacOn, 5, nonce = hex("dbf79447fa156674dae1caed"))
+        val data = out.message.signatureData.getAESGCMPersonalizedData()
+        assertEquals("38038e8c0f2e", out.message.protobufMessageAsBytes.toByteArray().hex())
+        assertEquals("c228e0ff64991481db3a7bbc133696c5", data.tag.toByteArray().hex())
+        assertEquals(7, data.counter)
+        assertEquals(2655, data.expiresAt)
+        assertEquals("4c463f9cc0d3d26906e982ed224adde6", data.epoch.toByteArray().hex())
+        assertEquals(2, out.message.flags)
+        assertEquals(16, out.address.size)
+        assertArrayEquals(byteArrayOf(5) + data.tag.toByteArray(), out.requestHash)
+    }
+
+    @Test fun aGeneratedKeyWorksLikeAnyOther() {
+        val made = CommandKey.parse(CommandKey.generate())
+        assertEquals(65, made.publicBytes.size)
+        assertEquals(4, made.publicBytes[0].toInt())
+        // Both sides of an exchange must arrive at the same key.
+        assertArrayEquals(made.sharedKey(clientKey.publicBytes), clientKey.sharedKey(made.publicBytes))
+    }
+
     @Test fun savedSessionResumes() {
         val saved = session().export()!!
         val out = Session(clientKey, vin, Domain.DOMAIN_INFOTAINMENT, { 1010 }, saved).authorize(hvacOn, 5)

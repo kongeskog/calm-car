@@ -27,7 +27,7 @@ import com.mudita.mmd.components.text_field.TextFieldMMD
 
 /** What is not about driving the car today: its details, the Tesla account, and what the month has cost. */
 @Composable
-fun SettingsScreen(onBack: () -> Unit, onCar: () -> Unit, onTesla: () -> Unit) {
+fun SettingsScreen(onBack: () -> Unit, onCar: () -> Unit, onTesla: () -> Unit, onBluetooth: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         AppBar("More", onBack)
         if (Repo.car != null) LineRow("Car", onClick = onCar) {
@@ -42,6 +42,7 @@ fun SettingsScreen(onBack: () -> Unit, onCar: () -> Unit, onTesla: () -> Unit) {
                 val car = Repo.car
                 if (on && car != null) ChargeWatch.follow(Store.app, car) else ChargeWatch.cancel(Store.app)
             }
+            LineRow("Bluetooth", onClick = onBluetooth) { Value(if (Store.bluetoothAdded) "Added" else "Experimental") }
         }
     }
 }

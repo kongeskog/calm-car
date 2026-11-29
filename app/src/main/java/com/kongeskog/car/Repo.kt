@@ -16,7 +16,10 @@ object Repo {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var link: CarLink
 
-    /** True when the build has no Tesla credentials and shows a made-up car. */
+    /** True when the demo car was asked for on a phone that is set up with a real one. */
+    private var forced = false
+
+    /** True when the phone has no Tesla credentials, or the demo was asked for, and a made-up car is shown. */
     var demo by mutableStateOf(false)
         private set
 
@@ -50,8 +53,9 @@ object Repo {
         private set
 
     /** Also called when the credentials change in settings. */
-    fun init(forceDemo: Boolean = demo && Store.clientId.isNotBlank()) {
-        demo = forceDemo || Store.clientId.isBlank()
+    fun init(forceDemo: Boolean = forced) {
+        forced = forceDemo
+        demo = forced || Store.clientId.isBlank()
         link = if (demo) Demo() else Fleet(
             BuildConfig.API_BASE,
             Store.commandKey.takeIf { it.isNotBlank() }?.let { runCatching { CommandKey.parse(it) }.getOrNull() },
@@ -73,7 +77,7 @@ object Repo {
 
     /** Called when the app comes to the front: picks up a login left by the PC, then reads the car. */
     fun resume() {
-        if (demo && Store.clientId.isNotBlank()) return refreshDemo()
+        if (forced) return refreshDemo()
         if (Store.takeDelivery()) init()
         if (signedOut) return
         // Coming back within a minute shows what is already there.
@@ -156,6 +160,15 @@ object Repo {
                 if (command != null) settled++
             }
         }
+    }
+
+    /** Something done over Bluetooth, shown in the status line like everything else. */
+    fun nearby(label: String, command: Command? = null, work: suspend () -> Unit) = attempt(label, command, work)
+
+    /** Sends [command] straight to the car over Bluetooth. */
+    fun runNearby(command: Command) = attempt("Sending over Bluetooth", command) {
+        Bluetooth.send(Store.app, Store.vin, command)
+        car = car?.after(command)
     }
 
     /** Puts a message in the status line. */

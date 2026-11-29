@@ -67,7 +67,8 @@ private fun App() {
             Page.MEDIA -> MediaScreen(::pop)
             Page.CAR -> AboutCarScreen(::pop)
             Page.LOCATION -> LocationScreen(::pop)
-            Page.SETTINGS -> SettingsScreen(::pop, onCar = { open(Page.CAR) }, onTesla = { open(Page.KEYS) })
+            Page.SETTINGS -> SettingsScreen(::pop, onCar = { open(Page.CAR) }, onTesla = { open(Page.KEYS) }, onBluetooth = { open(Page.BLUETOOTH) })
+            Page.BLUETOOTH -> BluetoothScreen(::pop)
             Page.KEYS -> KeysScreen(::pop)
             null -> HomeScreen(open)
         }

@@ -28,6 +28,7 @@ object Store {
     private const val SECRET = "client_secret"
     private const val COMMAND_KEY = "command_key"
     private const val POSITION = "position"
+    private const val BLUETOOTH_KEY = "bluetooth_key"
 
     fun init(c: Context) {
         if (::prefs.isInitialized) return
@@ -36,7 +37,7 @@ object Store {
         // Only adb and this app can reach this folder. tools/tesla.py leaves credentials and logins here.
         inbox = c.getExternalFilesDir(null)
         val edit = prefs.edit()
-        for (name in listOf(REFRESH, ACCESS, SECRET, COMMAND_KEY, POSITION)) {
+        for (name in listOf(REFRESH, ACCESS, SECRET, COMMAND_KEY, POSITION, BLUETOOTH_KEY)) {
             // Versions before the vault kept these readable; move any that are left.
             prefs.getString(name, null)?.let {
                 edit.putString("sealed_$name", Vault.seal(it)).remove(name)
@@ -48,6 +49,7 @@ object Store {
         clientId = prefs.getString("client_id", "").orEmpty()
         locationAllowed = prefs.getBoolean("location_allowed", false)
         chargeNotices = prefs.getBoolean("charge_notices", false)
+        bluetoothAdded = prefs.getBoolean("bluetooth_added", false)
         hasSecret = !secrets[SECRET].isNullOrBlank()
     }
 
@@ -121,6 +123,22 @@ object Store {
 
     fun savePosition(p: Position) {
         prefs.edit().seal(POSITION, JSONObject().put("lat", p.latitude).put("lon", p.longitude).put("at", p.at).toString()).apply()
+    }
+
+    /** This phone's own key for talking to the car over Bluetooth, made here and never leaving the phone. */
+    val bluetoothKey get() = secret(BLUETOOTH_KEY)
+
+    fun saveBluetoothKey(key: String) {
+        prefs.edit().seal(BLUETOOTH_KEY, key).commit()
+    }
+
+    /** Whether the car has been seen to accept the Bluetooth key. */
+    var bluetoothAdded by mutableStateOf(false)
+        private set
+
+    fun saveBluetoothAdded(added: Boolean) {
+        bluetoothAdded = added
+        prefs.edit().putBoolean("bluetooth_added", added).apply()
     }
 
     /** Whether to say when the car has finished charging. Off unless asked for. */
