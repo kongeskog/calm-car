@@ -50,7 +50,7 @@ fun SettingsScreen(
                 if (on && car != null) ChargeWatch.follow(Store.app, car) else ChargeWatch.cancel(Store.app)
             }
             LineRow("Use with no signal", onClick = onBluetooth) { Value(if (Store.bluetoothAdded) "On" else "Bluetooth") }
-            SettingRow("Buzz when done", Store.buzz) { Store.saveBuzz(it) }
+            SettingRow("Vibrate when car responds", Store.buzz) { Store.saveBuzz(it) }
         }
         LineRow("Version") { Value(BuildConfig.VERSION_NAME) }
         }

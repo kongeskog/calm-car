@@ -57,8 +57,8 @@ How it behaves:
   wait; a switch moves at once and falls back if the car refuses. A few seconds later the car is read once,
   quietly, to show what it really did.
 - **Steppers send once.** Tapping plus five times sends one command, a moment after the last tap.
-- **A buzz when it is done.** One short buzz when the car has done what was asked, two when it has not, so
-  you can tap and look away. It can be turned off under the gear.
+- **A vibration when the car responds.** One short buzz when the car has done what was asked, two when it
+  has not, so you can tap and look away. It can be turned off under the gear (Vibrate when car responds).
 - **A sleeping car stays asleep.** The app then shows Tesla's last saved reading with its age, keeping the
   odometer and tire pressures from the last live one. `Wake` in the status line wakes it; sending a command
   wakes it too.
