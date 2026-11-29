@@ -106,6 +106,31 @@ class ModelTest {
         assertEquals(listOf("2 doors open", "Trunk open", "Windows open", "Check tires"), car.notices().take(4))
     }
 
+    @Test fun aSleepingCarKeepsItsOdometerAndTires() {
+        val live = JSONObject(Demo.SAMPLE)
+        val saved = JSONObject("""{"vin":"X","vehicle_state":{"locked":false,"tpms_pressure_fl":2.0},"charge_state":{"battery_level":50}}""")
+        val car = parseState(carryOver(saved, live))
+        assertEquals("28,394 mi", car.distance(car.odometerMiles))
+        // What the saved copy does carry wins over what was seen before.
+        assertEquals("29 · 40 psi", car.pressures(0))
+        assertEquals(false, car.locked)
+        assertEquals(50, car.battery)
+        // Things that can change while parked are not carried over.
+        assertNull(car.update)
+    }
+
+    @Test fun aWaitingScheduledChargeAndAnUpdateInProgressAreWorded() {
+        val o = JSONObject(Demo.SAMPLE)
+        o.getJSONObject("charge_state").put("charging_state", "Stopped").put("scheduled_charging_pending", true)
+            .put("scheduled_charging_start_time", 1795900000)
+        o.getJSONObject("vehicle_state").getJSONObject("software_update").put("status", "installing").put("install_perc", 40)
+        o.getJSONObject("gui_settings").put("gui_24_hour_time", true)
+        val car = parseState(o)
+        assertTrue(car.chargingText().matches(Regex("Starts \\d{1,2}:\\d{2}")))
+        assertEquals("Installing 40%", car.updateProgress)
+        assertEquals(false, car.updateReady)
+    }
+
     @Test fun missingFieldsStayUnknown() {
         val car = parseState(JSONObject("""{"vin":"X","charge_state":{"battery_level":null},"vehicle_state":{}}"""))
         assertNull(car.battery)

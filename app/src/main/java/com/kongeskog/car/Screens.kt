@@ -258,7 +258,8 @@ fun AboutCarScreen(onBack: () -> Unit) = CarScreen("Car", onBack) { car, _ ->
     val update = car.update
     if (update != null) {
         // Installing takes the car out of use for a while, so it asks first.
-        ConfirmRow("Update $update", if (car.updateReady) "Install" else null, "Install now?", Command.InstallUpdate)
+        if (car.updateReady) ConfirmRow("Update $update", "Install", "Install now?", Command.InstallUpdate)
+        else LineRow("Update $update") { Value(car.updateProgress) }
     }
 }
 

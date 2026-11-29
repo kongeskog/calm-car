@@ -50,6 +50,8 @@ data class CarState(
     val powerKw: Int? = null,
     val addedKwh: Double? = null,
     val portOpen: Boolean? = null,
+    /** When a scheduled charge will begin, in epoch seconds; null if none is waiting. */
+    val startsAt: Long? = null,
     val locked: Boolean? = null,
     val climateOn: Boolean? = null,
     val insideC: Double? = null,
@@ -81,6 +83,9 @@ data class CarState(
     val update: String? = null,
     /** True once the waiting update can be installed. */
     val updateReady: Boolean = false,
+    /** What the update is doing, worded for the screen; empty when it is only waiting to be installed. */
+    val updateProgress: String = "",
+    val clock24: Boolean = false,
     /** Front left, front right, rear left, rear right. */
     val tiresBar: List<Double?> = emptyList(),
     val tireWarning: Boolean = false,
@@ -147,6 +152,7 @@ fun parseState(o: JSONObject): CarState {
         powerKw = charge.int("charger_power"),
         addedKwh = charge.num("charge_energy_added"),
         portOpen = charge.flag("charge_port_door_open"),
+        startsAt = charge.num("scheduled_charging_start_time")?.toLong()?.takeIf { charge.flag("scheduled_charging_pending") == true && it > 0 },
         locked = vehicle.flag("locked"),
         climateOn = climate.flag("is_climate_on"),
         insideC = climate.num("inside_temp"),
@@ -175,6 +181,14 @@ fun parseState(o: JSONObject): CarState {
         version = vehicle.text("car_version")?.substringBefore(' '),
         update = software.text("version")?.takeIf { updateStatus != null },
         updateReady = updateStatus == "available",
+        updateProgress = when (updateStatus) {
+            "scheduled" -> "Scheduled"
+            "installing" -> "Installing ${software.int("install_perc") ?: 0}%"
+            "downloading" -> "Downloading ${software.int("download_perc") ?: 0}%"
+            "downloading_wifi_wait" -> "Waiting for Wi-Fi"
+            else -> ""
+        },
+        clock24 = gui.flag("gui_24_hour_time") == true,
         tiresBar = listOf("fl", "fr", "rl", "rr").map { vehicle.num("tpms_pressure_$it") },
         tireWarning = listOf("fl", "fr", "rl", "rr").any {
             vehicle.flag("tpms_soft_warning_$it") == true || vehicle.flag("tpms_hard_warning_$it") == true
@@ -187,6 +201,22 @@ fun parseState(o: JSONObject): CarState {
         fahrenheit = gui.text("gui_temperature_units") != "C",
         psi = gui.text("gui_tirepressure_units")?.lowercase() != "bar",
     )
+}
+
+/**
+ * Tesla's saved copy of a sleeping car leaves out some things a live reading has. This copies the ones worth
+ * keeping from the [earlier] reading into the [saved] one, so that the odometer and tire pressures do not
+ * vanish from the screen every time the car dozes off. Only values that do not change while parked.
+ */
+fun carryOver(saved: JSONObject, earlier: JSONObject?): JSONObject {
+    if (earlier == null) return saved
+    val was = earlier.optJSONObject("vehicle_state") ?: return saved
+    val now = saved.optJSONObject("vehicle_state") ?: JSONObject().also { saved.put("vehicle_state", it) }
+    for (key in listOf("odometer", "tpms_pressure_fl", "tpms_pressure_fr", "tpms_pressure_rl", "tpms_pressure_rr")) {
+        if (now.isNull(key) && !was.isNull(key)) now.put(key, was.get(key))
+    }
+    if (saved.isNull("vehicle_config") && !earlier.isNull("vehicle_config")) saved.put("vehicle_config", earlier.get("vehicle_config"))
+    return saved
 }
 
 sealed interface Command {

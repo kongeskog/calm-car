@@ -132,6 +132,7 @@ object Repo {
 
     private suspend fun read() {
         val r = link.state(vin())
+        if (r.asleep && !demo) carryOver(r.data, Store.reading()?.first)
         val read = parseState(r.data)
         read.position?.let {
             position = it

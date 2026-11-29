@@ -30,7 +30,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -98,13 +100,18 @@ fun CarState.pressures(first: Int): String {
     return "${one(tiresBar.getOrNull(first))} · ${one(tiresBar.getOrNull(first + 1))} ${if (psi) "psi" else "bar"}"
 }
 
+/** A time of day in the phone's zone, in the 12 or 24 hour form the car is set to. */
+fun CarState.clock(epochSeconds: Long): String = java.time.format.DateTimeFormatter
+    .ofPattern(if (clock24) "H:mm" else "h:mm a", java.util.Locale.US)
+    .format(java.time.Instant.ofEpochSecond(epochSeconds).atZone(java.time.ZoneId.systemDefault()))
+
 fun duration(minutes: Int) = if (minutes >= 60) "${minutes / 60}h ${minutes % 60}m" else "${minutes}m"
 
 fun CarState.chargingText(): String = when (charging) {
     Charging.CHARGING -> minutesToFull?.takeIf { it > 0 }?.let { "Charging · ${duration(it)} left" } ?: "Charging"
     Charging.STARTING -> "Starting"
     Charging.COMPLETE -> "Charged"
-    Charging.STOPPED -> "Plugged in"
+    Charging.STOPPED -> startsAt?.let { "Starts ${clock(it)}" } ?: "Plugged in"
     Charging.NO_POWER -> "No power"
     Charging.DISCONNECTED -> "Not plugged in"
     Charging.UNKNOWN -> "–"
@@ -359,6 +366,12 @@ fun <T> dialled(actual: T, send: (T) -> Unit): MutableState<T> {
             delay(1500)
             send(wanted.value)
         }
+    }
+    // Leaving the page before the pause is up still sends what was dialled, so nothing is silently dropped.
+    val latest = rememberUpdatedState(actual)
+    val sender = rememberUpdatedState(send)
+    DisposableEffect(wanted) {
+        onDispose { if (wanted.value != latest.value) sender.value(wanted.value) }
     }
     return wanted
 }
