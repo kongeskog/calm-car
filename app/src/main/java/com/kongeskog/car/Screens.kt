@@ -14,6 +14,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.material.icons.outlined.AcUnit
+import androidx.compose.material.icons.outlined.Air
+import androidx.compose.material.icons.outlined.BatteryChargingFull
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.ElectricalServices
+import androidx.compose.material.icons.outlined.EventSeat
+import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.EvStation
@@ -158,16 +167,16 @@ fun ClimateScreen(onBack: () -> Unit, open: (Page) -> Unit) = CarScreen("Climate
         val next = if (car.fahrenheit) ((now * 9 / 5 + 32).roundToInt() + by - 32) * 5 / 9.0 else now + by * 0.5
         target = next.coerceIn(car.minC, car.maxC)
     }
-    LineRow("Inside ${car.degrees(car.insideC)}") { Value("Outside ${car.degrees(car.outsideC)}") }
-    SwitchRow("Climate", car.climateOn, bold = true) { Command.Climate(it) }
-    LineRow("Set to") { Stepper(car.degrees(target), idle && target != null, { step(-1) }, { step(1) }) }
-    SwitchRow("Defrost", car.defrost) { Command.Defrost(it) }
-    LineRow("Seats", onClick = { open(Page.SEATS) }) {
+    LineRow("Inside ${car.degrees(car.insideC)}", icon = Icons.Outlined.Thermostat) { Value("Outside ${car.degrees(car.outsideC)}") }
+    SwitchRow("Climate", car.climateOn, bold = true, icon = Icons.Outlined.AcUnit) { Command.Climate(it) }
+    LineRow("Set to", icon = Icons.Outlined.Tune) { Stepper(car.degrees(target), idle && target != null, { step(-1) }, { step(1) }) }
+    SwitchRow("Defrost", car.defrost, icon = Icons.Outlined.Air) { Command.Defrost(it) }
+    LineRow("Seats", icon = Icons.Outlined.EventSeat, onClick = { open(Page.SEATS) }) {
         val warm = car.seats.count { it.value > 0 } + if (car.wheelHeat == true) 1 else 0
         Value(if (warm == 0) "Off" else "$warm on")
     }
-    LineRow("Keep climate on", onClick = { open(Page.KEEP) }) { Value(car.keeper?.label ?: "–") }
-    LineRow("Overheat protection", onClick = { open(Page.OVERHEAT) }) { Value(car.overheat?.label ?: "–") }
+    LineRow("Keep climate on", icon = Icons.Outlined.Timer, onClick = { open(Page.KEEP) }) { Value(car.keeper?.label ?: "–") }
+    LineRow("Overheat protection", icon = Icons.Outlined.WbSunny, onClick = { open(Page.OVERHEAT) }) { Value(car.overheat?.label ?: "–") }
 }
 
 @Composable
@@ -206,10 +215,10 @@ fun ChargingScreen(onBack: () -> Unit) = CarScreen("Charging", onBack) { car, id
             car.isCharging -> "Stop"
             else -> "Start"
         },
-        Command.Charge(!car.isCharging), bold = true,
+        Command.Charge(!car.isCharging), bold = true, icon = Icons.Outlined.Bolt,
     )
-    if (car.isCharging) LineRow("${car.powerKw ?: 0} kW") { Value("%.1f kWh added".format(car.addedKwh ?: 0.0)) }
-    LineRow("Limit") {
+    if (car.isCharging) LineRow("${car.powerKw ?: 0} kW", icon = Icons.Outlined.Speed) { Value("%.1f kWh added".format(car.addedKwh ?: 0.0)) }
+    LineRow("Limit", icon = Icons.Outlined.BatteryChargingFull) {
         Stepper(limit?.let { "$it%" } ?: "–", idle && limit != null, {
             limit = limit?.let { ((it - 1) / 5 * 5).coerceAtLeast(car.limitMin) }
         }, {
@@ -217,7 +226,7 @@ fun ChargingScreen(onBack: () -> Unit) = CarScreen("Charging", onBack) { car, id
         })
     }
     val most = car.ampsMax
-    if (most != null) LineRow("Current") {
+    if (most != null) LineRow("Current", icon = Icons.Outlined.ElectricalServices) {
         Stepper(amps?.let { "$it A" } ?: "–", idle && amps != null, {
             amps = amps?.let { (it - 1).coerceAtLeast(5) }
         }, {
@@ -225,8 +234,8 @@ fun ChargingScreen(onBack: () -> Unit) = CarScreen("Charging", onBack) { car, id
         })
     }
     when (car.portOpen) {
-        true -> ActionRow("Port open", "Close", Command.Port(false))
-        else -> ActionRow("Port closed", "Open", Command.Port(true))
+        true -> ActionRow("Port open", "Close", Command.Port(false), icon = Icons.Outlined.EvStation)
+        else -> ActionRow("Port closed", "Open", Command.Port(true), icon = Icons.Outlined.EvStation)
     }
 }
 

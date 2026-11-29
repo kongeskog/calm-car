@@ -440,7 +440,8 @@ fun StatusLine(extra: @Composable () -> Unit = {}) {
         if (Repo.asleep) "Asleep · as of ${ago(it)}" else "Updated ${ago(it)}"
     }.orEmpty()
     HorizontalDividerMMD(thickness = 1.dp)
-    Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+    // 52dp: with the title bar and seven rows this is exactly what the Kompakt's screen holds.
+    Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         TextMMD(
             if (Repo.demo) "Demo · $text" else text, Modifier.weight(1f),
             style = MaterialTheme.typography.bodyMedium, maxLines = 2,
