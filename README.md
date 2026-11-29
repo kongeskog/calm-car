@@ -43,7 +43,11 @@ The screenshots show the built-in demo car.
   `geo:` links opens on the spot. Mudita's Maps takes no links, so for it the coordinates are copied and Maps
   is opened to paste them into its search.
 - **More** (the gear): odometer, tire pressures, software version, installing a waiting update, the Tesla
-  account, and what the month has cost so far.
+  account and signing out, switching between cars if the account has several, and what the month has cost.
+- **Charge notifications**, if you turn them on: one notification when the car has finished charging, or
+  stopped short.
+- **Bluetooth, experimental:** lock, unlock, the trunks and starting, straight from phone to car with no
+  signal and no Tesla server. See below.
 
 How it behaves:
 
@@ -53,8 +57,9 @@ How it behaves:
   wait; a switch moves at once and falls back if the car refuses. A few seconds later the car is read once,
   quietly, to show what it really did.
 - **Steppers send once.** Tapping plus five times sends one command, a moment after the last tap.
-- **A sleeping car stays asleep.** The app then shows Tesla's last saved reading with its age. `Wake` in the
-  status line wakes it; sending a command wakes it too.
+- **A sleeping car stays asleep.** The app then shows Tesla's last saved reading with its age, keeping the
+  odometer and tire pressures from the last live one. `Wake` in the status line wakes it; sending a command
+  wakes it too.
 - **A spending brake.** Tesla bills by request; the app keeps count and stops short of the monthly credit.
 
 Reading, waking, location and sign-in were developed against one 2021 Model 3. Every command's encoding is
@@ -166,6 +171,32 @@ All three are gitignored, and none is built into the app. On the phone, the comm
 sign-in and the car's last position are encrypted with a key held in the Android Keystore, which cannot leave
 the phone.
 
+## Charge notifications
+
+Off unless you turn them on (the gear, then Charge notifications). They are the app's only background work,
+and it is small: no service and no polling loop, just one alarm set for when the car expects to be full. When
+it goes off, the app reads Tesla's saved copy of the car, which is free and never wakes it, and either tells
+you or sets one more alarm. It gives up after a day's worth of looks, and a phone restart forgets the alarm
+until the app is next opened on a charging car. Nothing done in the background is ever billed.
+
+## Bluetooth (experimental)
+
+The gear, then Bluetooth. This talks to the car directly, the way a phone key does, so it works in a garage
+with no signal and costs nothing. It follows Tesla's published protocol, and everything that can be checked
+without a car is checked against Tesla's own worked example, but **the radio side has not been proven on a
+car**. Expect rough edges.
+
+- It uses a key of its own, made on the phone and never leaving it, separate from the one used through Tesla.
+- **Adding it takes a key card.** Sit in the car, tap Ask, tap a key card on the console when the car asks,
+  then tap Check. The key is added as a driver's key and shows in the car under Locks, where it can be removed.
+- Then the page has Lock, Unlock, Trunk, Frunk and Start. With no signal, the lock and trunk buttons elsewhere
+  in the app fall back to Bluetooth on their own.
+- It only reaches a car a few metres away, only does what the car's security system handles (no climate or
+  charging), and does not unlock as you walk up: nothing scans or connects unless you tap.
+- Android asks for the location permission along with Bluetooth. The car announces itself as a beacon, and
+  Android only shows beacons to apps allowed to use scans for location. The app never reads where the phone
+  is, and the phone's Location switch has to be on for the scan to see anything.
+
 ## Cost and battery
 
 Tesla bills Fleet API by request and gives each account a $10 monthly credit. The app keeps its own estimate
@@ -182,9 +213,10 @@ Tesla bills Fleet API by request and gives each account a $10 monthly credit. Th
   for commands, so looking at the car can never use up the means to lock it. At $10 commands stop too.
 - The estimate counts this phone's requests only, by calendar month, at the prices above. Check them against
   [Tesla's own](https://developer.tesla.com/docs/fleet-api/billing-and-limits).
-- Nothing runs in the background and nothing polls, on the phone or against the car. The app has no service,
-  no alarm and no permission but internet access. A sleeping car is left asleep, which is also what keeps its
-  own battery from draining.
+- Nothing polls, on the phone or against the car, and nothing runs in the background unless you turn on
+  charge notifications, which set a single alarm. The app has no service. Beyond internet access it asks for
+  Bluetooth and location only if you open the experimental Bluetooth page. A sleeping car is left asleep,
+  which is also what keeps its own battery from draining.
 
 ## Tesla's best practices
 
@@ -227,10 +259,10 @@ phone that is set up with a real one, without touching anything stored.
 
 ## Not done
 
-- One car only: the first on the account.
+- One car at a time. An account with several can switch between them.
 - No charging or preconditioning schedules, valet mode, speed limit, PIN to drive or nearby chargers.
 - No boombox: Tesla's command protocol has no message for it. No HomeLink.
-- No Bluetooth: commands need a data connection, and there is no walk-up unlock.
+- No walk-up unlock, and no notifications other than for charging.
 
 ## License
 

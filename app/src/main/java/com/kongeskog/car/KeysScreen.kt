@@ -45,6 +45,7 @@ fun SettingsScreen(onBack: () -> Unit, onCar: () -> Unit, onTesla: () -> Unit, o
             }
             LineRow("Bluetooth", onClick = onBluetooth) { Value(if (Store.bluetoothAdded) "Added" else "Experimental") }
         }
+        LineRow("Version") { Value(BuildConfig.VERSION_NAME) }
     }
 }
 
