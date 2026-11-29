@@ -90,6 +90,9 @@ class ModelTest {
         assertEquals("40 · 40 psi", car.pressures(0))
         assertEquals("39 · 38 psi", car.pressures(2))
         assertEquals(listOf("Charging · 1h 20m left", "Update ready"), car.notices())
+        // A low battery leads, unless the car is already charging.
+        assertEquals("Low battery", car.copy(battery = 15, charging = Charging.DISCONNECTED).notices().first())
+        assertEquals("Charging · 1h 20m left", car.copy(battery = 15).notices().first())
     }
 
     @Test fun metricUnitsAndOpenThings() {

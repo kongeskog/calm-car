@@ -18,14 +18,30 @@ object Usage {
 
     enum class Kind(val price: Double) { READ(0.002), COMMAND(0.001), WAKE(0.02) }
 
-    /** Dollars spent this month, as far as this phone knows. */
-    var spent by mutableStateOf(0.0)
+    /** How many requests of each kind this phone has made this month. */
+    var counts by mutableStateOf(mapOf<Kind, Int>())
         private set
+
+    /** Dollars spent this month, as far as this phone knows. */
+    val spent get() = counts.entries.sumOf { it.key.price * it.value }
 
     private fun month() = YearMonth.now().toString()
 
+    /** Starts the count again when the month has turned. */
+    private fun current() {
+        if (Store.usageMonth != month()) counts = emptyMap()
+    }
+
     fun init() {
-        spent = if (Store.usageMonth == month()) Store.usageSpent else 0.0
+        counts = if (Store.usageMonth == month()) Kind.entries.associateWith { Store.usageCount(it.name) }.filterValues { it > 0 } else emptyMap()
+        // Version 1.0 kept only a sum. Carry it over as the wakes and readings that would add up to it.
+        val old = Store.takeOldUsage()
+        if (old > 0 && counts.isEmpty() && Store.usageMonth == month()) {
+            val wakes = (old / Kind.WAKE.price + 1e-6).toInt()
+            val reads = Math.round((old - wakes * Kind.WAKE.price) / Kind.READ.price).toInt().coerceAtLeast(0)
+            repeat(wakes) { record(Kind.WAKE) }
+            repeat(reads) { record(Kind.READ) }
+        }
     }
 
     /** Which of Tesla's billed categories a request falls in, or null if it is free. */
@@ -37,16 +53,20 @@ object Usage {
     }
 
     fun allows(kind: Kind): Boolean {
-        if (Store.usageMonth != month()) spent = 0.0
+        current()
         return spent + kind.price <= if (kind == Kind.COMMAND) BUDGET else BUDGET - RESERVE
     }
 
     /** Tesla bills every request it answers, refusals included. */
     fun record(kind: Kind) {
-        if (Store.usageMonth != month()) spent = 0.0
-        spent += kind.price
-        Store.saveUsage(month(), spent)
+        current()
+        counts = counts + (kind to (counts[kind] ?: 0) + 1)
+        Store.saveUsage(month(), kind.name, counts[kind] ?: 0)
     }
+
+    fun count(kind: Kind) = counts[kind] ?: 0
+
+    fun cost(kind: Kind) = "$%.2f".format(kind.price * count(kind))
 
     fun text() = "$%.2f of $%.0f".format(spent, BUDGET)
 }

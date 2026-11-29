@@ -58,7 +58,7 @@ import com.mudita.mmd.components.divider.HorizontalDividerMMD
 import com.mudita.mmd.components.text.TextMMD
 import kotlin.math.roundToInt
 
-enum class Page { CLIMATE, SEATS, KEEP, OVERHEAT, CHARGING, CONTROLS, MEDIA, LOCATION, CAR, SETTINGS, KEYS, BLUETOOTH, CARS }
+enum class Page { CLIMATE, SEATS, KEEP, OVERHEAT, CHARGING, CONTROLS, MEDIA, LOCATION, CAR, SETTINGS, KEYS, BLUETOOTH, CARS, COST }
 
 @Composable
 fun HomeScreen(open: (Page) -> Unit) {
@@ -393,5 +393,21 @@ fun CarsScreen(onBack: () -> Unit) {
         }
         Spacer(Modifier.weight(1f))
         StatusLine()
+    }
+}
+
+/** What this phone has asked of Tesla this calendar month, at Tesla's prices, and where the app will stop. */
+@Composable
+fun CostScreen(onBack: () -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        AppBar("Cost this month", onBack)
+        @Composable
+        fun line(name: String, kind: Usage.Kind) = LineRow("${Usage.count(kind)} $name") { Value(Usage.cost(kind)) }
+        line("live readings", Usage.Kind.READ)
+        line("commands", Usage.Kind.COMMAND)
+        line("wakes", Usage.Kind.WAKE)
+        LineRow("Total", bold = true) { Value(Usage.text()) }
+        LineRow("Readings and wakes stop at") { Value("$%.0f".format(Usage.BUDGET - 1)) }
+        LineRow("Commands stop at") { Value("$%.0f".format(Usage.BUDGET)) }
     }
 }

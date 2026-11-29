@@ -121,6 +121,7 @@ fun CarState.chargingText(): String = when (charging) {
 
 /** What deserves a glance on the home screen, most pressing first. */
 fun CarState.notices(): List<String> = buildList {
+    if (battery != null && battery <= 20 && !isCharging) add("Low battery")
     when (doorsOpen.size) {
         0 -> {}
         1 -> add("${doorsOpen[0]} open")

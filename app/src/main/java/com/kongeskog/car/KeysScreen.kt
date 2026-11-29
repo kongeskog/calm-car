@@ -17,6 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -27,7 +28,9 @@ import com.mudita.mmd.components.text_field.TextFieldMMD
 
 /** What is not about driving the car today: its details, the Tesla account, and what the month has cost. */
 @Composable
-fun SettingsScreen(onBack: () -> Unit, onCar: () -> Unit, onTesla: () -> Unit, onBluetooth: () -> Unit, onCars: () -> Unit) {
+fun SettingsScreen(
+    onBack: () -> Unit, onCar: () -> Unit, onTesla: () -> Unit, onBluetooth: () -> Unit, onCars: () -> Unit, onCost: () -> Unit,
+) {
     Column(Modifier.fillMaxSize()) {
         AppBar("More", onBack)
         if (Repo.car != null) LineRow("Car", onClick = onCar) {
@@ -37,7 +40,7 @@ fun SettingsScreen(onBack: () -> Unit, onCar: () -> Unit, onTesla: () -> Unit, o
         LineRow("Tesla account", onClick = onTesla) { Value(if (Store.clientId.isNotBlank() && Store.hasSecret) "Set" else "Not set") }
         if (!Repo.demo) {
             if (Store.carCount > 1) LineRow("Switch car", onClick = onCars) { Value("${Store.carCount} cars") }
-            LineRow("Cost this month") { Value(Usage.text()) }
+            LineRow("Cost this month", onClick = onCost) { Value(Usage.text()) }
             SettingRow("Charge notifications", Store.chargeNotices) { on ->
                 Store.saveChargeNotices(on)
                 val car = Repo.car
@@ -84,11 +87,16 @@ fun KeysScreen(onBack: () -> Unit) {
                 Repo.resume()
                 onBack()
             }
-            if (!Repo.demo && !Repo.signedOut) {
+            if (!Repo.demo) {
                 Spacer(Modifier.height(16.dp))
-                WideButton("Sign out") {
-                    Repo.signOut()
-                    onBack()
+                if (Repo.signedOut) {
+                    val context = LocalContext.current
+                    WideButton("Sign in") { Login.start(context) }
+                } else {
+                    WideButton("Sign out") {
+                        Repo.signOut()
+                        onBack()
+                    }
                 }
             }
         }

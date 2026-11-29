@@ -156,10 +156,17 @@ object Store {
         set(v) = prefs.edit().putInt("watch_tries", v).apply()
 
     val usageMonth get() = prefs.getString("usage_month", "").orEmpty()
-    val usageSpent get() = prefs.getFloat("usage_spent", 0f).toDouble()
 
-    fun saveUsage(month: String, spent: Double) {
-        prefs.edit().putString("usage_month", month).putFloat("usage_spent", spent.toFloat()).apply()
+    fun usageCount(kind: String) = prefs.getInt("usage_$kind", 0)
+
+    /** The month's total as version 1.0 kept it, as one sum with no counts; zero once it has been carried over. */
+    fun takeOldUsage(): Double = prefs.getFloat("usage_spent", 0f).toDouble().also { prefs.edit().remove("usage_spent").apply() }
+
+    /** A new month starts every count again. */
+    fun saveUsage(month: String, kind: String, count: Int) {
+        val edit = prefs.edit()
+        if (usageMonth != month) prefs.all.keys.filter { it.startsWith("usage_") }.forEach { edit.remove(it) }
+        edit.putString("usage_month", month).putInt("usage_$kind", count).apply()
     }
 
     var vin: String
