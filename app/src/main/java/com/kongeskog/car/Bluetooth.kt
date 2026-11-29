@@ -39,7 +39,8 @@ private class BleLink(private val context: Context, private val vin: String) {
     private val incoming = Channel<ByteArray>(Channel.UNLIMITED)
     private val frames = BleFrames()
     private val ready = CompletableDeferred<Unit>()
-    private var wrote: CompletableDeferred<Boolean>? = null
+    @Volatile private var wrote: CompletableDeferred<Boolean>? = null
+    @Volatile private var discovering = false
     private var gatt: BluetoothGatt? = null
     private var toCar: BluetoothGattCharacteristic? = null
     private var block = 20
@@ -50,7 +51,7 @@ private class BleLink(private val context: Context, private val vin: String) {
                 // A larger MTU means fewer writes per message. The car decides what it grants.
                 if (!g.requestMtu(517)) g.discoverServices()
             } else if (state == BluetoothProfile.STATE_DISCONNECTED) {
-                ready.completeExceptionally(CarError("The car dropped the Bluetooth connection"))
+                ready.completeExceptionally(Unsteady("The car dropped the Bluetooth connection"))
                 wrote?.complete(false)
                 incoming.close()
             }
@@ -58,10 +59,18 @@ private class BleLink(private val context: Context, private val vin: String) {
 
         override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
             block = (if (status == BluetoothGatt.GATT_SUCCESS) mtu.coerceAtMost(BleFrames.LARGEST) else 23) - 3
-            g.discoverServices()
+            // The size can be renegotiated later; the services are only looked up once.
+            if (!discovering) {
+                discovering = true
+                g.discoverServices()
+            }
         }
 
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                ready.completeExceptionally(Unsteady("Could not connect to the car"))
+                return
+            }
             val service = g.getService(SERVICE)
             val from = service?.getCharacteristic(FROM_CAR)
             toCar = service?.getCharacteristic(TO_CAR)
@@ -91,6 +100,9 @@ private class BleLink(private val context: Context, private val vin: String) {
         }
     }
 
+    private var full = false
+    private var scanFailed = false
+
     /** Looks for the car by the name it advertises. Null if it is not heard within [SCAN_MS]. */
     private suspend fun find(adapter: BluetoothAdapter): BluetoothDevice? {
         val name = bleName(vin)
@@ -101,8 +113,16 @@ private class BleLink(private val context: Context, private val vin: String) {
                     override fun onScanResult(type: Int, result: ScanResult) {
                         if ((result.scanRecord?.deviceName ?: result.device.name) == name && found.isActive) {
                             scanner.stopScan(this)
+                            // The car takes three connections at most, keys and phones together, and says so.
+                            full = !result.isConnectable
                             found.resume(result.device)
                         }
+                    }
+
+                    override fun onScanFailed(errorCode: Int) {
+                        // Mostly Android refusing a fifth scan within half a minute.
+                        scanFailed = true
+                        if (found.isActive) found.resume(null)
                     }
                 }
                 scanner.startScan(null, ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), listener)
@@ -118,9 +138,11 @@ private class BleLink(private val context: Context, private val vin: String) {
         if (context.getSystemService(android.location.LocationManager::class.java)?.isLocationEnabled == false) {
             throw CarError("Turn on Location so the phone can find the car")
         }
-        val device = find(adapter) ?: throw CarError("The car is not in Bluetooth range")
+        val device = find(adapter)
+            ?: throw CarError(if (scanFailed) "The phone would not scan. Wait a minute and try again." else "The car is not in Bluetooth range")
+        if (full) throw CarError("The car has no free Bluetooth connection just now")
         gatt = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
-        withTimeoutOrNull(CONNECT_MS) { ready.await() } ?: throw CarError("Could not connect to the car")
+        withTimeoutOrNull(CONNECT_MS) { ready.await() } ?: throw Unsteady("Could not connect to the car")
     }
 
     suspend fun send(message: ByteArray) {
@@ -136,8 +158,10 @@ private class BleLink(private val context: Context, private val vin: String) {
         }
     }
 
-    /** The next whole message from the car, or null if none comes in time. */
-    suspend fun receive(timeoutMs: Long): ByteArray? = withTimeoutOrNull(timeoutMs) { incoming.receiveCatching().getOrNull() }
+    /** The next whole message from the car, or null if none comes in time. Throws if the connection has gone. */
+    suspend fun receive(timeoutMs: Long): ByteArray? = withTimeoutOrNull(timeoutMs) {
+        incoming.receiveCatching().getOrNull() ?: throw Dropped()
+    }
 
     fun close() {
         runCatching { gatt?.disconnect() }
@@ -154,6 +178,12 @@ private class BleLink(private val context: Context, private val vin: String) {
         const val WRITE_MS = 5_000L
     }
 }
+
+/** A connection that failed in a way a second try often cures. */
+private class Unsteady(message: String) : Exception(message)
+
+/** The connection went away while waiting for the car. */
+private class Dropped : Exception("The Bluetooth connection dropped")
 
 /**
  * Locking, unlocking and the trunks straight from phone to car, with no internet and no Tesla server in
@@ -174,6 +204,14 @@ object Bluetooth {
     private const val LIFETIME = 10
     private const val ANSWER_MS = 8_000L
 
+    /** The rejections Tesla's own client sends again after. */
+    private val AGAIN = setOf(
+        MessageFault_E.MESSAGEFAULT_ERROR_BUSY, MessageFault_E.MESSAGEFAULT_ERROR_TIMEOUT,
+        MessageFault_E.MESSAGEFAULT_ERROR_INVALID_SIGNATURE, MessageFault_E.MESSAGEFAULT_ERROR_INVALID_TOKEN_OR_COUNTER,
+        MessageFault_E.MESSAGEFAULT_ERROR_INTERNAL, MessageFault_E.MESSAGEFAULT_ERROR_INCORRECT_EPOCH,
+        MessageFault_E.MESSAGEFAULT_ERROR_TIME_EXPIRED, MessageFault_E.MESSAGEFAULT_ERROR_TIME_TO_LIVE_TOO_LONG,
+    )
+
     fun granted(context: Context) = PERMISSIONS.all { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 
     private fun key(): CommandKey {
@@ -186,14 +224,18 @@ object Bluetooth {
         if (vin.isBlank()) throw CarError("Sign in once first, so the app knows which car")
         var link = BleLink(context, vin)
         try {
-            try {
-                link.connect()
-            } catch (e: CarError) {
-                // Android's first try at a device it has not met often fails outright; a second usually works.
-                if (e.message != "Could not connect to the car" && e.message != "The car dropped the Bluetooth connection") throw e
-                link.close()
-                delay(500)
-                link = BleLink(context, vin).also { it.connect() }
+            // Android's first try at a device often fails outright, and a later one works. Tesla's own client
+            // keeps trying for twenty seconds; three goes is about that.
+            for (go in 1..3) {
+                try {
+                    link.connect()
+                    break
+                } catch (e: Unsteady) {
+                    link.close()
+                    if (go == 3) throw CarError(e.message ?: "Could not connect to the car")
+                    delay(500)
+                    link = BleLink(context, vin)
+                }
             }
             return work(link)
         } finally {
@@ -220,14 +262,23 @@ object Bluetooth {
         }
     }
 
+    /**
+     * Agrees a session with the car. The request is sent again every two seconds until answered, as Tesla's
+     * own client does: it changes nothing in the car, so repeating it is safe, and the first one is
+     * sometimes lost.
+     */
     private suspend fun handshake(link: BleLink, session: Session) {
-        val hello = session.hello()
-        link.send(hello.message.toByteArray())
-        val reply = answer(link, hello, ANSWER_MS) ?: throw CarError("The car did not answer")
-        if (!session.accept(hello, reply)) {
-            val fault = reply.signedMessageStatus.signedMessageFault
-            throw if (fault != MessageFault_E.MESSAGEFAULT_ERROR_NONE) Fault(fault) else Untrusted("no session info")
+        repeat(4) {
+            val hello = session.hello()
+            link.send(hello.message.toByteArray())
+            val reply = answer(link, hello, 2_000) ?: return@repeat
+            if (!session.accept(hello, reply)) {
+                val fault = reply.signedMessageStatus.signedMessageFault
+                throw if (fault != MessageFault_E.MESSAGEFAULT_ERROR_NONE) Fault(fault) else Untrusted("no session info")
+            }
+            return
         }
+        throw CarError("The car did not answer")
     }
 
     /** Whether the car has this phone's key yet. */
@@ -237,6 +288,8 @@ object Bluetooth {
             true
         } catch (e: Fault) {
             if (e.code == MessageFault_E.MESSAGEFAULT_ERROR_UNKNOWN_KEY_ID) false else throw CarError("The car answered: ${words(e.code.name)}")
+        } catch (e: Dropped) {
+            throw CarError("The connection dropped")
         }
     }
 
@@ -251,19 +304,24 @@ object Bluetooth {
             var last: Exception = CarError("The car did not answer")
             repeat(3) { attempt ->
                 if (attempt > 0) delay(700)
+                var resynced = false
                 try {
                     if (!session.ready) handshake(link, session)
                     val out = session.authorize(encoded.payload, LIFETIME)
                     save()
                     link.send(out.message.toByteArray())
-                    var heard = false
+                    var failing = false
                     while (true) {
-                        // Once the car has acknowledged, silence means it has nothing more to add.
-                        val reply = answer(link, out, if (heard) 3_000 else ANSWER_MS) ?: if (heard) return@near else throw CarError("The car did not answer")
-                        if (session.accept(out, reply)) save()
+                        // Only an empty answer means done. Silence after an acknowledgement proves nothing.
+                        val reply = answer(link, out, ANSWER_MS) ?: throw CarError(
+                            if (failing) "The car could not do that" else "Sent, but the car did not confirm",
+                        )
+                        resynced = session.accept(out, reply)
+                        if (resynced) save()
                         when (readBleAnswer(session.open(out, reply))) {
                             BleAnswer.DONE -> return@near
-                            BleAnswer.MORE -> heard = true
+                            BleAnswer.MORE -> {}
+                            BleAnswer.FAILING -> failing = true
                             BleAnswer.BUSY -> throw Busy()
                         }
                     }
@@ -272,15 +330,26 @@ object Bluetooth {
                         Store.saveBluetoothAdded(false)
                         throw CarError("This phone's key is not on the car")
                     }
-                    // The car sends its current session with most rejections; without one, start over.
-                    session.forget()
-                    save()
-                    last = CarError("The car rejected the command (${words(e.code.name.removePrefix("MESSAGEFAULT_ERROR_"))})")
+                    val said = "The car rejected the command (${words(e.code.name.removePrefix("MESSAGEFAULT_ERROR_"))})"
+                    // The car got the request but could not fit its answer: it may well have acted.
+                    if (e.code == MessageFault_E.MESSAGEFAULT_ERROR_RESPONSE_MTU_EXCEEDED) throw CarError("Sent, but the car did not confirm")
+                    // Only what Tesla's client retries: rejections where the car did nothing and a second try can differ.
+                    if (e.code !in AGAIN) throw CarError(said)
+                    // The car sends its current session with these; only without one is it worth starting over.
+                    if (!resynced) {
+                        session.forget()
+                        save()
+                    }
+                    last = CarError(said)
                 } catch (e: Busy) {
                     last = CarError("The car is busy. Try again.")
                 } catch (e: Untrusted) {
                     Log.w("Car", "bluetooth: ${e.message}")
-                    throw CarError("The car's reply could not be verified")
+                    throw CarError("The car's reply could not be verified. It may still have acted.")
+                } catch (e: Dropped) {
+                    throw CarError("The connection dropped. The car may still have acted.")
+                } catch (e: com.google.protobuf.InvalidProtocolBufferException) {
+                    throw CarError("The car's reply made no sense. It may still have acted.")
                 }
             }
             throw last

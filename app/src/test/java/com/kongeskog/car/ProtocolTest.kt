@@ -6,6 +6,7 @@ import com.tesla.generated.signatures.Signatures
 import com.tesla.generated.universalmessage.UniversalMessage.Destination
 import com.tesla.generated.universalmessage.UniversalMessage.Domain
 import com.tesla.generated.universalmessage.UniversalMessage.MessageFault_E
+import com.tesla.generated.universalmessage.UniversalMessage.OperationStatus_E
 import com.tesla.generated.universalmessage.UniversalMessage.MessageStatus
 import com.tesla.generated.universalmessage.UniversalMessage.RoutableMessage
 import java.security.MessageDigest
@@ -249,6 +250,16 @@ class ProtocolTest {
         assertEquals(4, made.publicBytes[0].toInt())
         // Both sides of an exchange must arrive at the same key.
         assertArrayEquals(made.sharedKey(clientKey.publicBytes), clientKey.sharedKey(made.publicBytes))
+    }
+
+    /** "Wait" with no fault and nothing inside must not read as an empty, successful answer. */
+    @Test fun aBareWaitIsNotAnAnswer() {
+        val s = session()
+        val out = s.authorize(hvacOn, 5)
+        val reply = RoutableMessage.newBuilder().setSignedMessageStatus(
+            MessageStatus.newBuilder().setOperationStatus(OperationStatus_E.OPERATIONSTATUS_WAIT),
+        ).build()
+        assertThrows(Busy::class.java) { s.open(out, reply) }
     }
 
     @Test fun savedSessionResumes() {

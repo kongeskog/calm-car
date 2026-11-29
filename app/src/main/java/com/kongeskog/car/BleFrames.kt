@@ -73,20 +73,25 @@ fun addKeyRequest(publicKey: ByteArray): ByteArray {
 }
 
 /** What one answer from the car's security system means for a command sent over Bluetooth. */
-enum class BleAnswer { DONE, MORE, BUSY }
+enum class BleAnswer { DONE, MORE, FAILING, BUSY }
 
 /**
  * The security system may answer a command up to three times. An empty answer is the last one and means
- * done; one that only carries a status means more is coming, or that the car is busy. Throws [CarError] if
- * the car refused.
+ * done. One that only carries a status means more is coming; an error status is sent for the benefit of
+ * older apps and is followed by the real reason, so it means failing but not yet why. Throws [CarError] if
+ * the car refused, or sent something unreadable.
  */
 fun readBleAnswer(reply: ByteArray): BleAnswer {
-    val m = Vcsec.FromVCSECMessage.parseFrom(reply)
+    val m = try {
+        Vcsec.FromVCSECMessage.parseFrom(reply)
+    } catch (e: com.google.protobuf.InvalidProtocolBufferException) {
+        throw CarError("The car's reply made no sense. It may still have acted.")
+    }
     if (m.hasNominalError()) throw CarError("The car refused: ${words(m.nominalError.genericError.name.removePrefix("GENERICERROR_"))}")
     if (!m.hasCommandStatus()) return BleAnswer.DONE
     return when (m.commandStatus.operationStatus) {
         Vcsec.OperationStatus_E.OPERATIONSTATUS_WAIT -> BleAnswer.BUSY
-        Vcsec.OperationStatus_E.OPERATIONSTATUS_ERROR -> throw CarError("The car could not do that")
+        Vcsec.OperationStatus_E.OPERATIONSTATUS_ERROR -> BleAnswer.FAILING
         else -> BleAnswer.MORE
     }
 }

@@ -261,4 +261,13 @@ class BluetoothTest {
         ).build().toByteArray()
         assertEquals(BleAnswer.BUSY, readBleAnswer(waiting))
     }
+
+    /** An old-style error is only the forerunner of the real reason, and an acknowledgement is not "done". */
+    @Test fun onlyAnEmptyAnswerMeansDone() {
+        fun status(s: com.tesla.generated.vcsec.Vcsec.OperationStatus_E) = com.tesla.generated.vcsec.Vcsec.FromVCSECMessage.newBuilder()
+            .setCommandStatus(com.tesla.generated.vcsec.Vcsec.CommandStatus.newBuilder().setOperationStatus(s)).build().toByteArray()
+        assertEquals(BleAnswer.FAILING, readBleAnswer(status(com.tesla.generated.vcsec.Vcsec.OperationStatus_E.OPERATIONSTATUS_ERROR)))
+        assertEquals(BleAnswer.MORE, readBleAnswer(status(com.tesla.generated.vcsec.Vcsec.OperationStatus_E.OPERATIONSTATUS_OK)))
+        assertEquals("The car's reply made no sense. It may still have acted.", org.junit.Assert.assertThrows(CarError::class.java) { readBleAnswer(byteArrayOf(-1, -1, -1)) }.message)
+    }
 }

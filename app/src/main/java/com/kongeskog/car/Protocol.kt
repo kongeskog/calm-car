@@ -5,6 +5,7 @@ import com.tesla.generated.signatures.Signatures
 import com.tesla.generated.universalmessage.UniversalMessage.Destination
 import com.tesla.generated.universalmessage.UniversalMessage.Domain
 import com.tesla.generated.universalmessage.UniversalMessage.MessageFault_E
+import com.tesla.generated.universalmessage.UniversalMessage.OperationStatus_E
 import com.tesla.generated.universalmessage.UniversalMessage.RoutableMessage
 import com.tesla.generated.universalmessage.UniversalMessage.SessionInfoRequest
 import java.io.ByteArrayOutputStream
@@ -341,8 +342,11 @@ class Session(
         if (echoed.isNotEmpty() && !echoed.contentEquals(sent.uuid)) throw Untrusted("reply to another request")
         val fault = reply.signedMessageStatus.signedMessageFault
         val response = reply.signatureData.takeIf { reply.hasSignatureData() && it.hasAESGCMResponseData() }?.getAESGCMResponseData()
+        // The car can also say only "wait", with no fault and nothing inside. That is not an answer to read.
+        val wait = reply.signedMessageStatus.operationStatus == OperationStatus_E.OPERATIONSTATUS_WAIT
         if (response == null) {
             if (fault != MessageFault_E.MESSAGEFAULT_ERROR_NONE) throw Fault(fault)
+            if (wait) throw Busy()
             return reply.protobufMessageAsBytes.toByteArray()
         }
         val k = checkNotNull(shared) { "no session" }
@@ -364,6 +368,7 @@ class Session(
             throw Untrusted("reply does not decrypt")
         }
         if (fault != MessageFault_E.MESSAGEFAULT_ERROR_NONE) throw Fault(fault)
+        if (wait) throw Busy()
         return plain
     }
 
