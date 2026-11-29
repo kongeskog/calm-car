@@ -98,7 +98,10 @@ object Repo {
             position = it
             if (!demo) Store.savePosition(it)
         }
-        if (!demo) Store.saveReading(r.data, r.at)
+        if (!demo) {
+            Store.saveReading(r.data, r.at)
+            ChargeWatch.follow(Store.app, read)
+        }
         // The position lives on its own, so that a reading with and without one still compare equal.
         car = read.copy(position = null)
         fetchedAt = r.at

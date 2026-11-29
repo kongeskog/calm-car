@@ -130,6 +130,11 @@ class Fleet(
                 // It fell asleep in between; fall through to the saved copy.
             }
         }
+        return saved(vin)
+    }
+
+    /** Tesla's saved copy of the car: free, never wakes it, and may be some hours old. */
+    suspend fun saved(vin: String): Reading {
         val saved = try {
             call("GET", "/api/1/vehicles/$vin/vehicle_data_cached").getJSONObject("response")
         } catch (e: CarError) {

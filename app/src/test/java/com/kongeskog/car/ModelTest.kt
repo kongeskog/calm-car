@@ -157,3 +157,28 @@ class UsageTest {
         assertNull(parseState(JSONObject("""{"vin":"X"}""")).position)
     }
 }
+
+class ChargeWatchTest {
+    private val charging = CarState("X", "Car", battery = 60, rangeMiles = 180.0, charging = Charging.CHARGING, chargeLimit = 80, minutesToFull = 45)
+
+    @Test fun aChargingCarIsLookedAtAgainWhenItExpectsToBeFull() {
+        assertEquals(Verdict.Later(45), judgeCharge(charging, 1))
+        // Never sooner than ten minutes or later than three hours, whatever the car says.
+        assertEquals(Verdict.Later(10), judgeCharge(charging.copy(minutesToFull = 2), 1))
+        assertEquals(Verdict.Later(180), judgeCharge(charging.copy(minutesToFull = 600), 1))
+    }
+
+    @Test fun aFullCarIsAnnounced() {
+        val done = charging.copy(battery = 80, charging = Charging.COMPLETE)
+        assertEquals(Verdict.Tell("Car is charged", "At 80%, 180 mi."), judgeCharge(done, 1))
+    }
+
+    @Test fun aChargeThatStoppedShortIsAnnounced() {
+        val stopped = charging.copy(battery = 64, charging = Charging.STOPPED)
+        assertEquals(Verdict.Tell("Car stopped charging", "At 64%, short of the 80% limit."), judgeCharge(stopped, 1))
+    }
+
+    @Test fun unpluggingIsNotNews() = assertEquals(Verdict.Quiet, judgeCharge(charging.copy(charging = Charging.DISCONNECTED), 1))
+
+    @Test fun aStaleReadingProvesNothing() = assertEquals(Verdict.Later(20), judgeCharge(charging, 90))
+}

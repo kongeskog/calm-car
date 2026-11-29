@@ -17,6 +17,10 @@ import org.json.JSONObject
 object Store {
     private lateinit var prefs: SharedPreferences
     private var inbox: File? = null
+
+    /** The application, for the few things that need one outside a screen. */
+    lateinit var app: Context
+        private set
     private val secrets = HashMap<String, String>()
 
     private const val REFRESH = "refresh"
@@ -26,6 +30,8 @@ object Store {
     private const val POSITION = "position"
 
     fun init(c: Context) {
+        if (::prefs.isInitialized) return
+        app = c.applicationContext
         prefs = c.getSharedPreferences("car", Context.MODE_PRIVATE)
         // Only adb and this app can reach this folder. tools/tesla.py leaves credentials and logins here.
         inbox = c.getExternalFilesDir(null)
@@ -41,6 +47,7 @@ object Store {
         edit.apply()
         clientId = prefs.getString("client_id", "").orEmpty()
         locationAllowed = prefs.getBoolean("location_allowed", false)
+        chargeNotices = prefs.getBoolean("charge_notices", false)
         hasSecret = !secrets[SECRET].isNullOrBlank()
     }
 
@@ -115,6 +122,20 @@ object Store {
     fun savePosition(p: Position) {
         prefs.edit().seal(POSITION, JSONObject().put("lat", p.latitude).put("lon", p.longitude).put("at", p.at).toString()).apply()
     }
+
+    /** Whether to say when the car has finished charging. Off unless asked for. */
+    var chargeNotices by mutableStateOf(false)
+        private set
+
+    fun saveChargeNotices(on: Boolean) {
+        chargeNotices = on
+        prefs.edit().putBoolean("charge_notices", on).apply()
+    }
+
+    /** How many times the charge watch has looked without anything to say. */
+    var watchTries: Int
+        get() = prefs.getInt("watch_tries", 0)
+        set(v) = prefs.edit().putInt("watch_tries", v).apply()
 
     val usageMonth get() = prefs.getString("usage_month", "").orEmpty()
     val usageSpent get() = prefs.getFloat("usage_spent", 0f).toDouble()

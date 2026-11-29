@@ -35,7 +35,14 @@ fun SettingsScreen(onBack: () -> Unit, onCar: () -> Unit, onTesla: () -> Unit) {
         }
         // Says only whether there are credentials; the secret is never shown.
         LineRow("Tesla account", onClick = onTesla) { Value(if (Store.clientId.isNotBlank() && Store.hasSecret) "Set" else "Not set") }
-        if (!Repo.demo) LineRow("Cost this month") { Value(Usage.text()) }
+        if (!Repo.demo) {
+            LineRow("Cost this month") { Value(Usage.text()) }
+            SettingRow("Charge notifications", Store.chargeNotices) { on ->
+                Store.saveChargeNotices(on)
+                val car = Repo.car
+                if (on && car != null) ChargeWatch.follow(Store.app, car) else ChargeWatch.cancel(Store.app)
+            }
+        }
     }
 }
 

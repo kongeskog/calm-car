@@ -23,5 +23,8 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- The charge-finished alarm. Only the system can reach it. -->
+        <receiver android:name=".ChargeReceiver" android:exported="false" />
     </application>
 </manifest>

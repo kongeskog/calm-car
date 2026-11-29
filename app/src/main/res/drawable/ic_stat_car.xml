@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The car outline alone, for the status bar. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="68" android:viewportHeight="68">
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="4.5" android:strokeLineCap="round"
+        android:strokeLineJoin="round" android:fillColor="#00000000"
+        android:pathData="M9,45H4V37Q4,33 10,32L20,30Q27,21 36,21H44Q51,21 57,30Q64,32 64,37V45H59M25,45H43M21,30H57" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="4.5" android:fillColor="#00000000"
+        android:pathData="M17,39A6,6 0 1 0 17,51A6,6 0 1 0 17,39ZM51,39A6,6 0 1 0 51,51A6,6 0 1 0 51,39Z" />
+</vector>

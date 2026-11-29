@@ -253,6 +253,12 @@ fun SwitchRow(label: String, on: Boolean?, bold: Boolean = false, icon: ImageVec
     }
 }
 
+/** A setting of the app itself, kept on the phone: nothing is sent to the car. */
+@Composable
+fun SettingRow(label: String, on: Boolean, onChange: (Boolean) -> Unit) {
+    LineRow(label) { SwitchMMD(checked = on, onCheckedChange = onChange) }
+}
+
 /**
  * Like [ActionRow], for the few things that cannot be undone from the phone: the button turns the row into
  * a question first.
