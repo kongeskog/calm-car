@@ -50,6 +50,7 @@ object Store {
         locationAllowed = prefs.getBoolean("location_allowed", false)
         chargeNotices = prefs.getBoolean("charge_notices", false)
         bluetoothAdded = prefs.getBoolean("bluetooth_added", false)
+        buzz = prefs.getBoolean("buzz", true)
         hasSecret = !secrets[SECRET].isNullOrBlank()
     }
 
@@ -139,6 +140,15 @@ object Store {
     fun saveBluetoothAdded(added: Boolean) {
         bluetoothAdded = added
         prefs.edit().putBoolean("bluetooth_added", added).apply()
+    }
+
+    /** Whether the phone buzzes when a command is over. */
+    var buzz by mutableStateOf(true)
+        private set
+
+    fun saveBuzz(on: Boolean) {
+        buzz = on
+        prefs.edit().putBoolean("buzz", on).apply()
     }
 
     /** Whether to say when the car has finished charging. Off unless asked for. */

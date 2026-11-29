@@ -178,8 +178,11 @@ object Repo {
         pending = command
         problem = null
         scope.launch {
+            // A command ends in a buzz either way; readings are silent.
+            var failed = true
             try {
                 work()
+                failed = false
             } catch (e: Asleep) {
                 asleep = true
             } catch (e: SignedOut) {
@@ -194,7 +197,10 @@ object Repo {
             } finally {
                 busy = null
                 pending = null
-                if (command != null) settled++
+                if (command != null) {
+                    settled++
+                    if (!demo) if (failed) Feedback.failed() else Feedback.done()
+                }
             }
         }
     }

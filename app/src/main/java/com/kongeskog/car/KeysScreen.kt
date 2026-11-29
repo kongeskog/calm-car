@@ -2,6 +2,8 @@ package com.kongeskog.car
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,6 +35,7 @@ fun SettingsScreen(
 ) {
     Column(Modifier.fillMaxSize()) {
         AppBar("More", onBack)
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
         if (Repo.car != null) LineRow("Car", onClick = onCar) {
             Repo.car?.let { car -> car.odometerMiles?.let { Value(car.distance(it)) } }
         }
@@ -47,8 +50,10 @@ fun SettingsScreen(
                 if (on && car != null) ChargeWatch.follow(Store.app, car) else ChargeWatch.cancel(Store.app)
             }
             LineRow("Bluetooth", onClick = onBluetooth) { Value(if (Store.bluetoothAdded) "Added" else "Experimental") }
+            SettingRow("Buzz when done", Store.buzz) { Store.saveBuzz(it) }
         }
         LineRow("Version") { Value(BuildConfig.VERSION_NAME) }
+        }
     }
 }
 
