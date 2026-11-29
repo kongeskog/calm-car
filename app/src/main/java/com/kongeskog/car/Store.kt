@@ -166,6 +166,16 @@ object Store {
         get() = prefs.getString("vin", "").orEmpty()
         set(v) = prefs.edit().putString("vin", v).apply()
 
+    /** How many cars the account had when last asked, so the choice is only offered when there is one to make. */
+    var carCount: Int
+        get() = prefs.getInt("car_count", 1)
+        set(v) = prefs.edit().putInt("car_count", v).apply()
+
+    /** Switches to another car on the account. What was known about the old one goes. */
+    fun chooseCar(vin: String) {
+        prefs.edit().putString("vin", vin).seal(POSITION, "").remove("reading").remove("reading_at").remove("paired").commit()
+    }
+
     /** Whether Tesla has said this app's key is on the car, so it is asked once and not before every command. */
     var paired: Boolean
         get() = prefs.getBoolean("paired", false)

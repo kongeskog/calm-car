@@ -107,10 +107,10 @@ class Fleet(
         }
     }
 
-    override suspend fun vin(): String {
+    override suspend fun cars(): List<CarRef> {
         val cars = call("GET", "/api/1/vehicles").optJSONArray("response")
         if (cars == null || cars.length() == 0) throw CarError("No car on this Tesla account")
-        return cars.getJSONObject(0).getString("vin")
+        return List(cars.length()) { cars.getJSONObject(it) }.map { CarRef(it.getString("vin"), it.optString("display_name").ifBlank { "Car" }) }
     }
 
     /**

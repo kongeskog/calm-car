@@ -90,7 +90,42 @@ object Repo {
         if (car == null) refresh()
     }
 
-    private suspend fun vin() = Store.vin.takeIf { it.isNotBlank() && !demo } ?: link.vin().also { if (!demo) Store.vin = it }
+    private suspend fun vin(): String {
+        Store.vin.takeIf { it.isNotBlank() && !demo }?.let { return it }
+        val all = link.cars()
+        if (!demo) {
+            Store.vin = all[0].vin
+            Store.carCount = all.size
+        }
+        return all[0].vin
+    }
+
+    /** The account's cars, for the page that chooses between them. Empty until [loadCars] has answered. */
+    var cars by mutableStateOf(listOf<CarRef>())
+        private set
+
+    fun loadCars() = attempt("Reading the account") {
+        cars = link.cars()
+        if (!demo) Store.carCount = cars.size
+    }
+
+    fun choose(car: CarRef) {
+        if (busy != null || car.vin == Store.vin) return
+        Store.chooseCar(car.vin)
+        ChargeWatch.cancel(Store.app)
+        init()
+        refresh()
+    }
+
+    /** Forgets the sign-in on this phone. Tesla still lists the app under the account until it is removed there. */
+    fun signOut() {
+        Store.signIn("")
+        ChargeWatch.cancel(Store.app)
+        init()
+    }
+
+    /** True when the demo is all there is, because the phone has not been set up. */
+    val unset get() = demo && !forced
 
     /** When the car was last asked, whatever the age of what it answered. */
     private var readAt = 0L

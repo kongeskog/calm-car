@@ -389,7 +389,7 @@ fun BatteryBar(percent: Int, limit: Int?, modifier: Modifier = Modifier) {
  * is. A sleeping car is never woken just to look at it, so waking it is a button here.
  */
 @Composable
-fun StatusLine() {
+fun StatusLine(extra: @Composable () -> Unit = {}) {
     val busy = Repo.busy
     val text = busy ?: Repo.problem ?: Repo.fetchedAt?.let {
         if (Repo.asleep) "Asleep · as of ${ago(it)}" else "Updated ${ago(it)}"
@@ -400,7 +400,7 @@ fun StatusLine() {
             if (Repo.demo) "Demo · $text" else text, Modifier.weight(1f),
             style = MaterialTheme.typography.bodyMedium, maxLines = 2,
         )
-        if (Repo.asleep && busy == null) SmallButton("Wake") { Repo.refresh(wake = true) }
+        if (Repo.asleep && busy == null) SmallButton("Wake") { Repo.refresh(wake = true) } else extra()
     }
 }
 

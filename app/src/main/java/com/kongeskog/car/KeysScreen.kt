@@ -27,7 +27,7 @@ import com.mudita.mmd.components.text_field.TextFieldMMD
 
 /** What is not about driving the car today: its details, the Tesla account, and what the month has cost. */
 @Composable
-fun SettingsScreen(onBack: () -> Unit, onCar: () -> Unit, onTesla: () -> Unit, onBluetooth: () -> Unit) {
+fun SettingsScreen(onBack: () -> Unit, onCar: () -> Unit, onTesla: () -> Unit, onBluetooth: () -> Unit, onCars: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         AppBar("More", onBack)
         if (Repo.car != null) LineRow("Car", onClick = onCar) {
@@ -36,6 +36,7 @@ fun SettingsScreen(onBack: () -> Unit, onCar: () -> Unit, onTesla: () -> Unit, o
         // Says only whether there are credentials; the secret is never shown.
         LineRow("Tesla account", onClick = onTesla) { Value(if (Store.clientId.isNotBlank() && Store.hasSecret) "Set" else "Not set") }
         if (!Repo.demo) {
+            if (Store.carCount > 1) LineRow("Switch car", onClick = onCars) { Value("${Store.carCount} cars") }
             LineRow("Cost this month") { Value(Usage.text()) }
             SettingRow("Charge notifications", Store.chargeNotices) { on ->
                 Store.saveChargeNotices(on)
@@ -81,6 +82,13 @@ fun KeysScreen(onBack: () -> Unit) {
                 Repo.init()
                 Repo.resume()
                 onBack()
+            }
+            if (!Repo.demo && !Repo.signedOut) {
+                Spacer(Modifier.height(16.dp))
+                WideButton("Sign out") {
+                    Repo.signOut()
+                    onBack()
+                }
             }
         }
     }

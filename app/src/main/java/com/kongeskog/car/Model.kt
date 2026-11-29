@@ -265,10 +265,13 @@ class Asleep : Exception("The car is asleep")
 /** Something the person can act on, already worded for the screen. */
 class CarError(message: String) : Exception(message)
 
+/** One of the cars on the account, for choosing between them. */
+data class CarRef(val vin: String, val name: String)
+
 /** The seam between the app and Tesla: swap the implementation to change how the car is reached. */
 interface CarLink {
-    /** The VIN of the car to show: the first on the account. */
-    suspend fun vin(): String
+    /** Every car on the account. Free to ask. */
+    suspend fun cars(): List<CarRef>
 
     /** Reads the car without ever waking it. Throws [Asleep] if it is asleep and nothing is saved for it. */
     suspend fun state(vin: String): Reading

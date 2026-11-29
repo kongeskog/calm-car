@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.material.icons.outlined.AcUnit
 import androidx.compose.material.icons.outlined.Campaign
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.EvStation
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Key
@@ -41,6 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,7 +58,7 @@ import com.mudita.mmd.components.divider.HorizontalDividerMMD
 import com.mudita.mmd.components.text.TextMMD
 import kotlin.math.roundToInt
 
-enum class Page { CLIMATE, SEATS, KEEP, OVERHEAT, CHARGING, CONTROLS, MEDIA, LOCATION, CAR, SETTINGS, KEYS, BLUETOOTH }
+enum class Page { CLIMATE, SEATS, KEEP, OVERHEAT, CHARGING, CONTROLS, MEDIA, LOCATION, CAR, SETTINGS, KEYS, BLUETOOTH, CARS }
 
 @Composable
 fun HomeScreen(open: (Page) -> Unit) {
@@ -90,7 +92,8 @@ fun HomeScreen(open: (Page) -> Unit) {
                     Value(Repo.position?.let { ago(it.at) }.orEmpty())
                 }
                 Spacer(Modifier.weight(1f))
-                StatusLine()
+                // On a phone that is not set up, the demo's status line is the way in.
+                StatusLine { if (Repo.unset) SmallButton("Set up") { open(Page.KEYS) } }
             }
         }
     }
@@ -107,7 +110,11 @@ private fun QuickActions(car: CarState) {
             unlocked, if (unlocked) Command.Lock else Command.Unlock, tile,
         )
         val warm = car.climateOn == true
-        QuickAction(Icons.Outlined.AcUnit, if (warm) "On · ${car.degrees(car.setC)}" else "Climate", warm, Command.Climate(!warm), tile)
+        // Off, the caption is how warm the cabin is now; on, what it is heading for.
+        QuickAction(
+            Icons.Outlined.AcUnit, if (warm) "To ${car.degrees(car.setC)}" else car.insideC?.let { "${car.degrees(it)} in" } ?: "Climate",
+            warm, Command.Climate(!warm), tile,
+        )
         val port = car.portOpen == true
         QuickAction(Icons.Outlined.EvStation, if (port) "Port open" else "Port", port, Command.Port(!port), tile)
         val trunk = car.trunkOpen == true
@@ -354,6 +361,34 @@ fun BluetoothScreen(onBack: () -> Unit) {
                 LineRow("Drive", icon = Icons.Outlined.Key) { near("Start", Command.Start) }
                 LineRow("Phone key") { SmallButton("Forget", idle) { Store.saveBluetoothAdded(false) } }
             }
+        }
+        Spacer(Modifier.weight(1f))
+        StatusLine()
+    }
+}
+
+/** Which of the account's cars the app shows. Only offered when there is more than one. */
+@Composable
+fun CarsScreen(onBack: () -> Unit) {
+    LaunchedEffect(Unit) { Repo.loadCars() }
+    Column(Modifier.fillMaxSize()) {
+        AppBar("Cars", onBack)
+        Repo.cars.forEach { car ->
+            val chosen = car.vin == Store.vin
+            Row(
+                Modifier.fillMaxWidth().height(RowHeight).clickable(enabled = Repo.busy == null && !chosen) {
+                    Repo.choose(car)
+                    onBack()
+                }.padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextMMD(
+                    car.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, maxLines = 1,
+                    fontWeight = if (chosen) FontWeight.Bold else null,
+                )
+                if (chosen) Icon(Icons.Outlined.Check, "Chosen")
+            }
+            HorizontalDividerMMD(thickness = 1.dp)
         }
         Spacer(Modifier.weight(1f))
         StatusLine()

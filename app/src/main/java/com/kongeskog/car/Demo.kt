@@ -13,7 +13,7 @@ class Demo : CarLink {
 
     private fun block(name: String) = car.getJSONObject(name)
 
-    override suspend fun vin(): String = car.getString("vin")
+    override suspend fun cars() = listOf(CarRef(car.getString("vin"), "Demo"))
 
     override suspend fun state(vin: String): Reading {
         delay(600)
