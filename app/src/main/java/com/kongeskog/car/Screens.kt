@@ -2,6 +2,8 @@ package com.kongeskog.car
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -58,7 +60,7 @@ import com.mudita.mmd.components.divider.HorizontalDividerMMD
 import com.mudita.mmd.components.text.TextMMD
 import kotlin.math.roundToInt
 
-enum class Page { CLIMATE, SEATS, KEEP, OVERHEAT, CHARGING, CONTROLS, MEDIA, LOCATION, CAR, SETTINGS, KEYS, BLUETOOTH, CARS, COST }
+enum class Page { CLIMATE, SEATS, KEEP, OVERHEAT, CHARGING, CONTROLS, MEDIA, LOCATION, CAR, SETTINGS, KEYS, BLUETOOTH, CARS, COST, ACCOUNT }
 
 @Composable
 fun HomeScreen(open: (Page) -> Unit) {
@@ -93,7 +95,7 @@ fun HomeScreen(open: (Page) -> Unit) {
                 }
                 Spacer(Modifier.weight(1f))
                 // On a phone that is not set up, the demo's status line is the way in.
-                StatusLine { if (Repo.unset) SmallButton("Set up") { open(Page.KEYS) } }
+                StatusLine { if (Repo.unset) SmallButton("Set up") { open(Page.ACCOUNT) } }
             }
         }
     }
@@ -412,5 +414,32 @@ fun CostScreen(onBack: () -> Unit) {
         LineRow("Total", bold = true) { Value(Usage.text()) }
         LineRow("Readings and wakes stop at") { Value("$%.0f".format(Usage.BUDGET - 1)) }
         LineRow("Commands stop at") { Value("$%.0f".format(Usage.BUDGET)) }
+    }
+}
+
+/**
+ * Where the setup with Tesla stands, one line per thing that has to be in place, so that "why does it not
+ * work" has an answer on the phone: the developer app, the key that signs commands, the sign-in, the key on
+ * the car, and the permission to see where the car is.
+ */
+@Composable
+fun AccountScreen(onBack: () -> Unit, onKeys: () -> Unit) {
+    val context = LocalContext.current
+    val idle = Repo.busy == null
+    Column(Modifier.fillMaxSize()) {
+        AppBar("Tesla account", onBack)
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            LineRow("Client ID and secret", onClick = onKeys) { Value(if (Store.clientId.isNotBlank() && Store.hasSecret) "Set" else "Not set") }
+            if (!Repo.demo) {
+                LineRow("Command key") { Value(if (Store.hasCommandKey) "On this phone" else "Missing") }
+                if (Repo.signedOut) LineRow("Sign-in") { SmallButton("Sign in", idle) { Login.start(context) } }
+                else LineRow("Sign-in") { SmallButton("Sign out", idle) { Repo.signOut() } }
+                if (!Repo.signedOut) {
+                    LineRow(if (Store.paired) "Key on the car" else "Key not seen on the car") { SmallButton("Check", idle) { Repo.checkPaired() } }
+                    LineRow("Location") { Value(if (Store.locationAllowed) "Allowed" else "Not allowed") }
+                }
+            }
+        }
+        StatusLine()
     }
 }

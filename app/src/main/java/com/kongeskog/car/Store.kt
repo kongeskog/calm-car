@@ -55,6 +55,8 @@ object Store {
         chargeNotices = prefs.getBoolean("charge_notices", false)
         bluetoothCar = prefs.getString("bluetooth_car", "").orEmpty()
         buzz = prefs.getBoolean("buzz", true)
+        pairedState = prefs.getBoolean("paired", false)
+        hasCommandKey = !secrets[COMMAND_KEY].isNullOrBlank()
         ready = true
         hasSecret = !secrets[SECRET].isNullOrBlank()
     }
@@ -93,6 +95,7 @@ object Store {
         }
         clientId = id.trim()
         hasSecret = secret.isNotBlank()
+        pairedState = false
         prefs.edit().putString("client_id", clientId).seal(SECRET, secret.trim()).seal(REFRESH, "").seal(ACCESS, "").seal(POSITION, "")
             .remove("access_expiry").remove("vin").remove("reading").remove("reading_at").remove("paired").commit()
     }
@@ -112,6 +115,7 @@ object Store {
 
     /** A new owner sign-in, or with an empty [refresh] the end of one. Everything that came with the old one goes. */
     fun signIn(refresh: String) {
+        pairedState = false
         prefs.edit().seal(REFRESH, refresh).seal(ACCESS, "").seal(POSITION, "")
             .remove("access_expiry").remove("vin").remove("paired").remove("reading").remove("reading_at").commit()
     }
@@ -202,13 +206,22 @@ object Store {
 
     /** Switches to another car on the account. What was known about the old one goes. */
     fun chooseCar(vin: String) {
+        pairedState = false
         prefs.edit().putString("vin", vin).seal(POSITION, "").remove("reading").remove("reading_at").remove("paired").commit()
     }
 
     /** Whether Tesla has said this app's key is on the car, so it is asked once and not before every command. */
     var paired: Boolean
-        get() = prefs.getBoolean("paired", false)
-        set(v) = prefs.edit().putBoolean("paired", v).apply()
+        get() = pairedState
+        set(v) {
+            pairedState = v
+            prefs.edit().putBoolean("paired", v).apply()
+        }
+    private var pairedState by mutableStateOf(false)
+
+    /** Whether there is a command key on this phone; the key itself is never shown. */
+    var hasCommandKey by mutableStateOf(false)
+        private set
 
     /**
      * Takes what the PC left over adb, if anything, and removes the files: `setup.json` with the client ID,
@@ -236,6 +249,7 @@ object Store {
             }
             saveCredentials(id, o.optString("client_secret"))
             prefs.edit().seal(COMMAND_KEY, o.optString("command_key")).commit()
+            hasCommandKey = o.optString("command_key").isNotBlank()
         }
         take("token.json") { o -> signIn(o.getString("refresh_token")) }
         return taken

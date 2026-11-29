@@ -67,11 +67,12 @@ private fun App() {
             Page.MEDIA -> MediaScreen(::pop)
             Page.CAR -> AboutCarScreen(::pop)
             Page.LOCATION -> LocationScreen(::pop)
-            Page.SETTINGS -> SettingsScreen(::pop, onCar = { open(Page.CAR) }, onTesla = { open(Page.KEYS) }, onBluetooth = { open(Page.BLUETOOTH) }, onCars = { open(Page.CARS) }, onCost = { open(Page.COST) })
+            Page.SETTINGS -> SettingsScreen(::pop, onCar = { open(Page.CAR) }, onTesla = { open(Page.ACCOUNT) }, onBluetooth = { open(Page.BLUETOOTH) }, onCars = { open(Page.CARS) }, onCost = { open(Page.COST) })
             Page.COST -> CostScreen(::pop)
             Page.CARS -> CarsScreen(::pop)
             Page.BLUETOOTH -> BluetoothScreen(::pop)
             Page.KEYS -> KeysScreen(::pop)
+            Page.ACCOUNT -> AccountScreen(::pop, onKeys = { open(Page.KEYS) })
             null -> HomeScreen(open)
         }
     }

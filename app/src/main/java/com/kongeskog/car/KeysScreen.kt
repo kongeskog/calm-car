@@ -70,7 +70,7 @@ fun KeysScreen(onBack: () -> Unit) {
         capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Password,
     )
     Column(Modifier.fillMaxSize()) {
-        AppBar("Tesla", onBack)
+        AppBar("Client ID and secret", onBack)
         Column(Modifier.padding(16.dp)) {
             TextMMD("Client ID", style = MaterialTheme.typography.bodyLarge)
             TextFieldMMD(
@@ -91,18 +91,6 @@ fun KeysScreen(onBack: () -> Unit) {
                 Repo.init()
                 Repo.resume()
                 onBack()
-            }
-            if (!Repo.demo) {
-                Spacer(Modifier.height(16.dp))
-                if (Repo.signedOut) {
-                    val context = LocalContext.current
-                    WideButton("Sign in") { Login.start(context) }
-                } else {
-                    WideButton("Sign out") {
-                        Repo.signOut()
-                        onBack()
-                    }
-                }
             }
         }
     }

@@ -141,6 +141,10 @@ this: it is one small file, and one command puts it online.
 2. `tools/tesla.py provision` hands the client ID, client secret and command key to the phone. The app takes
    them in when next opened and stores them encrypted. (Without a computer, the client ID and secret can be
    typed in under the gear, then Tesla account; commands still need the key from the computer.)
+
+   The gear, then **Tesla account**, shows where the setup stands: whether the ID and secret are set, whether
+   the command key is on the phone, whether you are signed in, whether Tesla has the key on the car (Check
+   asks, for free), and whether the app may see the car's location.
 3. In the app, tap **Sign in**. Tesla's page opens in the phone's browser. Tick the permissions, tap Allow,
    and go back to Car. If the phone's browser cannot manage Tesla's page, `tools/tesla.py login` does the
    same in the computer's browser and passes the result to the phone.

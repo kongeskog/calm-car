@@ -180,14 +180,17 @@ class Fleet(
      */
     private suspend fun requirePaired(vin: String) {
         if (Store.paired) return
+        if (!askPaired(vin)) throw CarError(NOT_PAIRED)
+    }
+
+    /** Asks Tesla afresh whether this app's key is on the car, and remembers the answer. Free. */
+    suspend fun askPaired(vin: String): Boolean {
         val status = call("POST", "/api/1/vehicles/fleet_status", JSONObject().put("vins", org.json.JSONArray().put(vin)))
             .optJSONObject("response")
         val paired = status?.optJSONArray("key_paired_vins")
-        if (paired != null && (0 until paired.length()).any { paired.optString(it) == vin }) {
-            Store.paired = true
-            return
-        }
-        throw CarError(NOT_PAIRED)
+        val yes = paired != null && (0 until paired.length()).any { paired.optString(it) == vin }
+        Store.paired = yes
+        return yes
     }
 
     private suspend fun exchange(vin: String, message: RoutableMessage): RoutableMessage {

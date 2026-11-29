@@ -120,6 +120,12 @@ object Repo {
         refresh()
     }
 
+    /** Asks Tesla whether the app's key is on the car. Free, and wakes nothing. */
+    fun checkPaired() = attempt("Asking Tesla") {
+        val fleet = link as? Fleet ?: return@attempt
+        if (!fleet.askPaired(vin())) throw CarError("Tesla says the key is not on the car yet")
+    }
+
     /** Forgets the sign-in on this phone. Tesla still lists the app under the account until it is removed there. */
     fun signOut() {
         Store.signIn("")
