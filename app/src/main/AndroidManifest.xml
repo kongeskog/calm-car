@@ -1,9 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Only for the experimental Bluetooth page, and only asked for there. Never used to work out where the phone is. -->
-    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
+    <!--
+      Only for the experimental Bluetooth page, and only asked for there. Finding the car means scanning, and
+      the car announces itself as a beacon, which Android hides from apps that promise never to use scans for
+      location. So the scan needs the location permission, though the app never asks where the phone is.
+    -->
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
 
     <!-- So the app can open Mudita's Maps, which takes no location links. -->

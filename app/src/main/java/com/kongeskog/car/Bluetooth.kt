@@ -114,6 +114,10 @@ private class BleLink(private val context: Context, private val vin: String) {
     suspend fun connect() {
         val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter ?: throw CarError("This phone has no Bluetooth")
         if (!adapter.isEnabled) throw CarError("Bluetooth is off")
+        // Android delivers no scan results at all while the phone's Location switch is off.
+        if (context.getSystemService(android.location.LocationManager::class.java)?.isLocationEnabled == false) {
+            throw CarError("Turn on Location so the phone can find the car")
+        }
         val device = find(adapter) ?: throw CarError("The car is not in Bluetooth range")
         gatt = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
         withTimeoutOrNull(CONNECT_MS) { ready.await() } ?: throw CarError("Could not connect to the car")
@@ -157,7 +161,13 @@ private class BleLink(private val context: Context, private val vin: String) {
  * of a key card, so it works whether or not the app is signed in to Tesla.
  */
 object Bluetooth {
-    val PERMISSIONS = arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+    /**
+     * Location is in the list because Android only shows an app the car's Bluetooth announcement, which has
+     * the form of a beacon, if the app may use scans for location. The app never reads the phone's position.
+     */
+    val PERMISSIONS = arrayOf(
+        Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.ACCESS_FINE_LOCATION,
+    )
 
     /** Offset for where Bluetooth sessions are stored, so they never mix with the ones through Tesla. */
     private const val SLOT = 100
@@ -174,9 +184,17 @@ object Bluetooth {
     private suspend fun <T> near(context: Context, vin: String, work: suspend (BleLink) -> T): T {
         if (!granted(context)) throw CarError("Bluetooth is not allowed")
         if (vin.isBlank()) throw CarError("Sign in once first, so the app knows which car")
-        val link = BleLink(context, vin)
+        var link = BleLink(context, vin)
         try {
-            link.connect()
+            try {
+                link.connect()
+            } catch (e: CarError) {
+                // Android's first try at a device it has not met often fails outright; a second usually works.
+                if (e.message != "Could not connect to the car" && e.message != "The car dropped the Bluetooth connection") throw e
+                link.close()
+                delay(500)
+                link = BleLink(context, vin).also { it.connect() }
+            }
             return work(link)
         } finally {
             link.close()
