@@ -190,14 +190,13 @@ until the app is next opened on a charging car. Nothing done in the background i
 
 ## Bluetooth (experimental)
 
-The gear, then Bluetooth. This talks to the car directly, the way a phone key does, so it works in a garage
+The gear, then Use with no signal. This talks to the car directly, the way a phone key does, so it works in a garage
 with no signal and costs nothing. It follows Tesla's published protocol, and everything that can be checked
 without a car is checked against Tesla's own worked example, but **the radio side has not been proven on a
 car**. Expect rough edges.
 
 - It uses a key of its own, made on the phone and never leaving it, separate from the one used through Tesla.
-- **Adding it takes a key card.** Sit in the car, tap Ask, tap a key card on the console when the car asks,
-  then tap Check. The key is added as a driver's key and shows in the car under Locks, where it can be removed.
+- **Adding it takes a key card.** Sit in the car, tap Offer, tap a key card on the console, then tap Check. The key is added as a driver's key and shows in the car under Locks, where it can be removed.
 - Then the page has Lock, Unlock, Trunk, Frunk and Start. With no signal, the lock and trunk buttons elsewhere
   in the app fall back to Bluetooth on their own.
 - It only reaches a car a few metres away, only does what the car's security system handles (no climate or

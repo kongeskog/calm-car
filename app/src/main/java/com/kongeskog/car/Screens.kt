@@ -341,23 +341,25 @@ fun BluetoothScreen(onBack: () -> Unit) {
         SmallButton(label, idle, busy = Repo.pending == command) { Repo.runNearby(command) }
     Column(Modifier.fillMaxSize()) {
         AppBar("Bluetooth", onBack)
-        LineRow("Experimental", bold = true)
+        LineRow("Works with no signal", bold = true) { Value("Experimental") }
         when {
             !allowed -> LineRow("Permission") { SmallButton("Allow", idle) { ask.launch(Bluetooth.PERMISSIONS) } }
             !Store.bluetoothAdded -> {
-                LineRow("1  Ask the car") {
-                    SmallButton("Ask", idle) {
-                        Repo.nearby("Asking the car") {
+                // Making this phone a key, once, sitting in the car. The key card tap is the owner's say-so.
+                LineRow("1  Sit in the car")
+                LineRow("2  Offer this phone as a key") {
+                    SmallButton("Offer", idle) {
+                        Repo.nearby("Offering the key to the car") {
                             Bluetooth.requestKey(Store.app, Store.vin)
-                            Repo.report("Now tap a key card on the console")
+                            Repo.report("Offered. Now tap a key card on the console.")
                         }
                     }
                 }
-                LineRow("2  Tap a key card")
-                LineRow("3  Check") {
+                LineRow("3  Tap a key card on the console")
+                LineRow("4  See if the car took it") {
                     SmallButton("Check", idle) {
                         Repo.nearby("Asking the car") {
-                            if (!Bluetooth.added(Store.app, Store.vin)) throw CarError("The car does not have the key yet")
+                            if (!Bluetooth.added(Store.app, Store.vin)) throw CarError("Not yet. Tap the key card, then Check.")
                             Store.saveBluetoothAdded(true)
                         }
                     }
@@ -372,7 +374,7 @@ fun BluetoothScreen(onBack: () -> Unit) {
                 LineRow("Trunk", icon = Icons.Outlined.Luggage) { near("Open", Command.Trunk) }
                 LineRow("Frunk", icon = Icons.Outlined.Inventory2) { near("Open", Command.Frunk) }
                 LineRow("Drive", icon = Icons.Outlined.Key) { near("Start", Command.Start) }
-                LineRow("Phone key") { SmallButton("Forget", idle) { Store.saveBluetoothAdded(false) } }
+                LineRow("This phone is a key") { SmallButton("Forget", idle) { Store.saveBluetoothAdded(false) } }
             }
         }
         Spacer(Modifier.weight(1f))
