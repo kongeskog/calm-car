@@ -66,7 +66,7 @@ models may report things this app does not expect. Use it with that in mind.
 Download the APK from the [latest release](../../releases/latest) and install it with
 `adb install Calm-Car-1.0.0.apk`. It contains no keys or credentials of any kind.
 
-Opened as it comes, it shows a demo car so you can look around. To use it with your own car, set it up with
+On the phone it appears simply as **Car**. Opened as it comes, it shows a demo car so you can look around. To use it with your own car, set it up with
 Tesla once, as below. That part needs a computer with `adb`, `python3` and `openssl`, and this repository
 checked out.
 
@@ -131,7 +131,7 @@ matching public key, which Tesla fetches from your domain.
    them in when next opened and stores them encrypted. (Without a computer, the client ID and secret can be
    typed in under the gear, then Tesla account; commands still need the key from the computer.)
 3. In the app, tap **Sign in**. Tesla's page opens in the phone's browser. Tick the permissions, tap Allow,
-   and go back to Calm Car. If the phone's browser cannot manage Tesla's page, `tools/tesla.py login` does the
+   and go back to Car. If the phone's browser cannot manage Tesla's page, `tools/tesla.py login` does the
    same in the computer's browser and passes the result to the phone.
 
 The app can now read your car. The sign-in lasts as long as the app is opened at least once every three

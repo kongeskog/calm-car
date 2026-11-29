@@ -8,7 +8,7 @@
     </queries>
 
     <application
-        android:label="Calm Car"
+        android:label="Car"
         android:icon="@drawable/ic_car"
         android:theme="@style/EinkTheme"
         android:allowBackup="false">

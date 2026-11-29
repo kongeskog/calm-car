@@ -200,7 +200,7 @@ def cmd_provision(values):
     problem = deliver("setup.json", json.dumps({"client_id": client_id, "client_secret": secret, "command_key": body}).encode())
     if problem:
         sys.exit(problem)
-    print("Credentials and command key handed to the phone. Open Calm Car to take them in.")
+    print("Credentials and command key handed to the phone. Open Car on the phone to take them in.")
 
 
 def push_token():
@@ -210,7 +210,7 @@ def push_token():
         return
     # The app swaps this login for a new one on first use, which makes the copy here worthless.
     TOKEN.unlink()
-    print("Login handed to the phone. Open Calm Car to take it in.")
+    print("Login handed to the phone. Open Car on the phone to take it in.")
 
 
 def cmd_push(_):
