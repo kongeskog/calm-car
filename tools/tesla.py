@@ -3,6 +3,8 @@
 
     tools/tesla.py check      test the client ID and secret, and say whether they alone can see the car
     tools/tesla.py key        make the key that signs commands, and print where its public half must be hosted
+    tools/tesla.py host       put the public half online on a free Vercel site and note its domain;
+                              'host <name>' picks the site's name, which the car shows when the key is approved
     tools/tesla.py register   register the domain with Tesla in every region (needs the public key hosted first)
     tools/tesla.py provision  hand the client ID, client secret and command key to the phone over adb
     tools/tesla.py login      sign in to Tesla in the PC's browser and hand the login to the phone
@@ -13,13 +15,14 @@ Settings come from local.properties in the project root (gitignored):
 
     tesla.client_id=...
     tesla.client_secret=...
-    tesla.domain=example.com                         the origin registered with Tesla, without https://
+    tesla.domain=example.com                         where the public key is hosted, without https://; 'host' fills it in
     tesla.redirect=http://localhost:8765/callback    exactly as registered with Tesla
     tesla.region=na                                  or eu
 
 """
 import http.server
 import json
+import os
 import pathlib
 import secrets
 import shutil
@@ -33,6 +36,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 KEY = ROOT / "command-key.pem"
 PUBLIC = ROOT / "com.tesla.3p.public-key.pem"
 TOKEN = ROOT / "token.json"
+SITE = ROOT / "site"
 AUTH = "https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token"
 AUTHORIZE = "https://auth.tesla.com/oauth2/v3/authorize"
 BASES = {"na": "https://fleet-api.prd.na.vn.cloud.tesla.com", "eu": "https://fleet-api.prd.eu.vn.cloud.tesla.com"}
@@ -90,8 +94,69 @@ def cmd_key(_):
         KEY.chmod(0o600)
         print(f"Made {KEY.name}. It is the only copy: losing it means pairing a new key with the car.")
     subprocess.run(["openssl", "pkey", "-in", str(KEY), "-pubout", "-out", str(PUBLIC)], check=True)
-    domain = settings().get("tesla.domain", "<your domain>")
-    print(f"Public half written to {PUBLIC.name}. Host that file, unchanged, at:\n  https://{domain}{WELL_KNOWN}")
+    print(f"Public half written to {PUBLIC.name}. 'tools/tesla.py host' puts it online, or host it yourself at:")
+    print(f"  https://<your domain>{WELL_KNOWN}")
+
+
+def hosted(domain):
+    """Whether this project's public key is what the domain serves."""
+    try:
+        with urllib.request.urlopen(f"https://{domain}{WELL_KNOWN}", timeout=20) as reply:
+            return reply.read().decode().split() == PUBLIC.read_text().split()
+    except Exception:
+        return False
+
+
+def set_property(name, value):
+    """Sets one line of local.properties, keeping the rest of the file as it is."""
+    path = ROOT / "local.properties"
+    lines = path.read_text().splitlines() if path.exists() else []
+    for i, line in enumerate(lines):
+        if line.split("=", 1)[0].strip() == name:
+            lines[i] = f"{name}={value}"
+            break
+    else:
+        lines.append(f"{name}={value}")
+    path.write_text("\n".join(lines) + "\n")
+
+
+def cmd_host(values, name=None):
+    """Publishes the public key on a free Vercel site and records its domain, so no website has to be set up by hand."""
+    if not PUBLIC.exists():
+        sys.exit("Run 'tools/tesla.py key' first.")
+    domain = values.get("tesla.domain")
+    if domain and name is None and hosted(domain):
+        print(f"Already hosted at https://{domain}{WELL_KNOWN}")
+        return
+    vercel = shutil.which("vercel")
+    if vercel is None:
+        sys.exit("This needs the Vercel CLI and a free Vercel account:\n  npm install -g vercel\n  vercel login")
+    link = SITE / ".vercel" / "project.json"
+    if name is None:
+        # The car's approval screen shows this name. A redeploy keeps the one the site already has.
+        name = json.loads(link.read_text()).get("projectName") if link.exists() else "car-key-" + secrets.token_hex(3)
+    folder = SITE / ".well-known" / "appspecific"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / PUBLIC.name).write_text(PUBLIC.read_text())
+    (SITE / "index.html").write_text("<!doctype html>\n<meta charset=\"utf-8\">\n<title>Key</title>\n<p>This site hosts the public key of a personal app.</p>\n")
+    (SITE / "vercel.json").write_text(json.dumps({"headers": [{
+        "source": "/.well-known/appspecific/(.*)", "headers": [{"key": "Content-Type", "value": "application/x-pem-file"}],
+    }]}, indent=2) + "\n")
+    command = [vercel, "deploy", "--prod", "--yes", "--name", name]
+    if os.environ.get("VERCEL_SCOPE"):
+        command += ["--scope", os.environ["VERCEL_SCOPE"]]
+    print(f"Publishing to Vercel as '{name}'...")
+    done = subprocess.run(command, cwd=SITE, capture_output=True, text=True)
+    if done.returncode != 0:
+        sys.exit("Vercel could not publish the site:\n" + (done.stderr or done.stdout)[-800:])
+    domain = f"{name}.vercel.app"
+    if not hosted(domain):
+        sys.exit(f"Published, but https://{domain} does not serve the key. The name is probably taken:\n"
+                 "run 'tools/tesla.py host <another-name>'.")
+    set_property("tesla.domain", domain)
+    print(f"The key is online at https://{domain}{WELL_KNOWN}")
+    print(f"Now set the Allowed origin URL of your Tesla developer app to https://{domain}")
+    print("and run 'tools/tesla.py register'.")
 
 
 def partner_token(values, audience=None):
@@ -108,13 +173,8 @@ def cmd_register(values):
     if not PUBLIC.exists():
         sys.exit("Run 'tools/tesla.py key' first.")
     url = f"https://{domain}{WELL_KNOWN}"
-    try:
-        with urllib.request.urlopen(url, timeout=20) as reply:
-            hosted = reply.read().decode()
-    except Exception as e:
-        sys.exit(f"Could not fetch {url}: {e}\nHost the public key there first.")
-    if hosted.split() != PUBLIC.read_text().split():
-        sys.exit(f"The key hosted at {url} is not this project's public key.")
+    if not hosted(domain):
+        sys.exit(f"{url} does not serve this project's public key. Run 'tools/tesla.py host', or host it there yourself.")
     # Tesla asks for registration in every region, so the app keeps working for a car that is out of region.
     for region, api in BASES.items():
         token = partner_token(values, api)
@@ -273,9 +333,10 @@ def cmd_check(values):
     print("Command key paired:", "yes" if status.get("key_paired_vins") else "no")
 
 
-COMMANDS = {"check": cmd_check, "provision": cmd_provision, "key": cmd_key, "register": cmd_register, "login": cmd_login, "push": cmd_push, "pair": cmd_pair}
+COMMANDS = {"check": cmd_check, "provision": cmd_provision, "key": cmd_key, "host": cmd_host, "register": cmd_register, "login": cmd_login, "push": cmd_push, "pair": cmd_pair}
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2 or sys.argv[1] not in COMMANDS:
+    args = sys.argv[1:]
+    if not args or args[0] not in COMMANDS or len(args) > (2 if args[0] == "host" else 1):
         sys.exit(__doc__)
-    COMMANDS[sys.argv[1]](settings())
+    COMMANDS[args[0]](settings(), *args[1:])

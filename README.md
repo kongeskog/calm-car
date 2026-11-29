@@ -86,7 +86,7 @@ key paired with the car.
    | Field | Value |
    |---|---|
    | OAuth grant type | Authorization Code and Machine-to-Machine |
-   | Allowed origin URL | `https://<your domain>`: where you will host the public key, see step 2 |
+   | Allowed origin URL | `https://<your domain>`: where the public key is hosted, see step 2. Any address will do for now; it can be changed afterwards |
    | Allowed redirect URI | `http://localhost:8765/callback` |
    | Allowed return URL | leave empty |
    | Scopes | Vehicle Information, Vehicle Location, Vehicle Commands, Vehicle Charging Management |
@@ -98,30 +98,34 @@ key paired with the car.
    ```properties
    tesla.client_id=...
    tesla.client_secret=...
-   tesla.domain=<your domain>
+   tesla.domain=
    tesla.redirect=http://localhost:8765/callback
    tesla.region=na
    ```
 
-   Use `eu` for the region if your account is in Europe, the Middle East or Africa.
+   Use `eu` for the region if your account is in Europe, the Middle East or Africa. Step 2 fills in
+   `tesla.domain`.
 
-### 2. Make the command key and host its public half
+### 2. Make the command key and put its public half online
 
 Commands to the car are signed with a private key that only you hold. The car accepts them once it has the
-matching public key, which Tesla fetches from your domain.
+matching public key, which Tesla fetches from a web address of yours. You do not have to build a website for
+this: it is one small file, and one command puts it online.
 
 1. `tools/tesla.py key` makes `command-key.pem` (private, gitignored, the only copy) and
    `com.tesla.3p.public-key.pem` (public).
-2. Host the public file, unchanged, at exactly
+2. `tools/tesla.py host` publishes the public file on a free [Vercel](https://vercel.com) site and writes its
+   address into `local.properties`. It needs a free Vercel account and its command line tool
+   (`npm install -g vercel`, then `vercel login`). The site gets a name like `car-key-1a2b3c`;
+   `tools/tesla.py host my-name` picks your own. The car's approval screen shows this name, so choose one you
+   are happy to see there. The site has to stay up for as long as you use the app.
 
-   ```
-   https://<your domain>/.well-known/appspecific/com.tesla.3p.public-key.pem
-   ```
-
-   Any static host works: a domain of your own, or a free site on a service such as Vercel, Netlify or
-   GitHub Pages. It has to stay there for as long as you use the app. The car's approval screen shows this
-   domain, so pick a name you are happy to see there.
-3. `tools/tesla.py register` tells Tesla about the domain, in both of its regions. If it says the domain must
+   To use a domain or host of your own instead, serve the file unchanged at exactly
+   `https://<your domain>/.well-known/appspecific/com.tesla.3p.public-key.pem` and put the domain in
+   `local.properties` as `tesla.domain`.
+3. On [developer.tesla.com](https://developer.tesla.com), set your app's **Allowed origin URL** to
+   `https://<that domain>`.
+4. `tools/tesla.py register` tells Tesla about the domain, in both of its regions. If it says the domain must
    match the allowed origin, the change on Tesla's side may need a minute to take effect.
 
 ### 3. Give the phone its credentials and sign in
