@@ -9,6 +9,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -448,8 +450,9 @@ fun CarScreen(title: String, onBack: () -> Unit, rows: @Composable (car: CarStat
         if (car == null) {
             Note("Nothing to show")
         } else {
-            rows(car, Repo.busy == null)
-            Spacer(Modifier.weight(1f))
+            // Every page is laid out to fit the Kompakt without scrolling. On a shorter screen or with larger
+            // text the rows scroll, so the status line is never pushed off the bottom.
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) { rows(car, Repo.busy == null) }
             StatusLine()
         }
     }
