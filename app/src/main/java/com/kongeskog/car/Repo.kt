@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.tesla.generated.universalmessage.UniversalMessage.Domain
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -198,6 +199,10 @@ object Repo {
         }
     }
 
+    /** Whether [command] could go over Bluetooth from this phone: locks, trunks and starting, once the key is on the car. */
+    private fun nearbyCan(command: Command) = !demo && Store.bluetoothAdded && Bluetooth.granted(Store.app) &&
+        command.encode().domain == Domain.DOMAIN_VEHICLE_SECURITY
+
     /** Something done over Bluetooth, shown in the status line like everything else. */
     fun nearby(label: String, command: Command? = null, work: suspend () -> Unit) = attempt(label, command, work)
 
@@ -229,9 +234,9 @@ object Repo {
             if (!link.wake(vin)) throw CarError("The car did not wake")
             busy = "Sending to the car"
         }
-        // A command to a sleeping car is refused and still billed, so a car known to be asleep is woken first.
-        if (asleep) wake()
         try {
+            // A command to a sleeping car is refused and still billed, so a car known to be asleep is woken first.
+            if (asleep) wake()
             try {
                 link.send(vin, command)
             } catch (e: Asleep) {
@@ -239,8 +244,15 @@ object Repo {
                 link.send(vin, command)
             }
         } catch (e: java.io.IOException) {
-            // Never reaching Tesla is plain: nothing was sent.
-            if (e is java.net.UnknownHostException || e is java.net.ConnectException) throw e
+            if (e is java.net.UnknownHostException || e is java.net.ConnectException) {
+                // Never reaching Tesla is plain: nothing was sent. If this phone's Bluetooth key is on the car
+                // and the command is one the car takes over Bluetooth, that is the way through with no signal.
+                if (!nearbyCan(command)) throw e
+                busy = "No signal. Trying Bluetooth"
+                Bluetooth.send(Store.app, vin, command)
+                car = car?.after(command)
+                return@attempt
+            }
             // No answer does not mean nothing happened. Show what the car is really doing, and never resend.
             busy = "Reading the car"
             runCatching { read() }
