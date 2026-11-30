@@ -116,6 +116,18 @@ fun CarState.timeOfDay(minutes: Int): String {
     return if (clock24) "$h:$m" else "${if (h % 12 == 0) 12 else h % 12}:$m ${if (h < 12) "AM" else "PM"}"
 }
 
+/** How long since [epochSeconds], in words: "2 minutes", "1 hour", "3 days". Empty for under a minute. */
+fun since(epochSeconds: Long): String {
+    val m = ((nowSeconds() - epochSeconds) / 60).coerceAtLeast(0)
+    fun count(n: Long, unit: String) = "$n $unit${if (n == 1L) "" else "s"}"
+    return when {
+        m < 1 -> ""
+        m < 60 -> count(m, "minute")
+        m < 1440 -> count(m / 60, "hour")
+        else -> count(m / 1440, "day")
+    }
+}
+
 fun duration(minutes: Int) = if (minutes >= 60) "${minutes / 60}h ${minutes % 60}m" else "${minutes}m"
 
 fun CarState.chargingText(): String = when (charging) {

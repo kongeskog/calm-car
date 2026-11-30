@@ -173,6 +173,9 @@ private fun Hero(car: CarState, onClick: () -> Unit) {
         TextMMD(
             when {
                 reading != null -> if (reading.startsWith("Waking")) "Waking the car…" else "Updating…"
+                // A sleeping car last spoke when it dozed off, so the age of what it said is how long it has slept.
+                Repo.asleep && at != null ->
+                    listOfNotNull("Asleep ${since(at)}".trim(), car.notices().firstOrNull { it != car.chargingText() }).joinToString(" · ")
                 // An old reading's charging time is no longer true, and the line has no room for it anyway.
                 at != null && nowSeconds() - at > STALE_SECONDS ->
                     listOfNotNull("Last seen ${ago(at)}", car.notices().firstOrNull { it != car.chargingText() }).joinToString(" · ")
