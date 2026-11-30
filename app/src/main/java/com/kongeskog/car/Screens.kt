@@ -138,6 +138,9 @@ private fun QuickActions(car: CarState) {
     }
 }
 
+/** A reading older than this says so beside the battery figure. */
+private const val STALE_SECONDS = 10 * 60
+
 /**
  * The one thing most often wanted: how much charge, how far, and anything out of the ordinary. Tapping it
  * opens Charging, which is what a battery is tapped for.
@@ -151,6 +154,11 @@ private fun Hero(car: CarState, onClick: () -> Unit) {
             TextMMD(
                 car.range(), Modifier.weight(1f).padding(bottom = 10.dp), style = MaterialTheme.typography.titleLarge, maxLines = 1,
             )
+            // Only when it matters: a reading old enough that the car may no longer be as shown.
+            val at = Repo.fetchedAt
+            if (at != null && nowSeconds() - at > STALE_SECONDS) {
+                TextMMD(ago(at), Modifier.padding(bottom = 12.dp, end = 4.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+            }
             Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "Charging", Modifier.padding(bottom = 12.dp))
         }
         BatteryBar(car.battery ?: 0, car.chargeLimit)
