@@ -222,8 +222,40 @@ object Repo {
         return link.state(vin)
     }
 
-    private suspend fun read() {
-        val r = state()
+    private suspend fun read() = take(state())
+
+    private var glancing: kotlinx.coroutines.Job? = null
+
+    /**
+     * While the app is on screen and a Bluetooth connection to the car is open, looks at the car every few
+     * seconds, so that what is changed in the car shows here without asking. Only over Bluetooth, which is
+     * free; never through Tesla, and never waking a sleeping car. The screen only redraws if something changed.
+     */
+    fun onScreen(on: Boolean) {
+        glancing?.cancel()
+        if (!on) return
+        glancing = scope.launch {
+            while (true) {
+                delay(GLANCE_MS)
+                val vin = Store.vin
+                if (demo || unset || busy != null || !Store.bluetoothAdded || !Bluetooth.connected(vin)) continue
+                val before = settled
+                try {
+                    val r = Nearby(Store.app).state(vin, whole = false)
+                    // A command sent meanwhile knows better than a look that began before it.
+                    if (busy == null && settled == before && confirming?.isActive != true) take(r)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.i("Car", "glance failed: ${e.message}")
+                }
+            }
+        }
+    }
+
+    private const val GLANCE_MS = 10_000L
+
+    private fun take(r: Reading) {
         if (!demo) {
             // What was and was not in the reading, never the values: enough to see why something shows as a dash.
             fun has(o: org.json.JSONObject?) = "vin=${o?.has("vin")} odometer=${o?.optJSONObject("vehicle_state")?.has("odometer")} blocks=${o?.keys()?.asSequence()?.filter { o.optJSONObject(it) != null }?.joinToString(",")}"

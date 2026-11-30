@@ -39,12 +39,14 @@ class MainActivity : ComponentActivity() {
         resumed = true
         // The car is read when the app comes to the front and when asked, never on a timer.
         Repo.resume()
+        Repo.onScreen(true)
         PhoneKeyService.sync(this)
     }
 
     override fun onPause() {
         super.onPause()
         resumed = false
+        Repo.onScreen(false)
     }
 }
 

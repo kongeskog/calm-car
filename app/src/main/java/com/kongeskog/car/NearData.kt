@@ -198,9 +198,12 @@ fun tidyVin(typed: String): String? {
 class Nearby(private val context: android.content.Context) : CarLink {
     override suspend fun cars() = listOf(CarRef(Store.vin, "Car"))
 
-    override suspend fun state(vin: String): Reading {
+    override suspend fun state(vin: String) = state(vin, whole = true)
+
+    /** With [whole] false, only the battery, climate, locks and doors are asked for; the rest stays as last read. */
+    suspend fun state(vin: String, whole: Boolean): Reading {
         val read = try {
-            Bluetooth.read(context, vin, quick = true)
+            Bluetooth.read(context, vin, quick = true, whole = whole)
         } catch (e: NotReached) {
             throw CarError(e.message ?: "The car is not in Bluetooth range")
         }

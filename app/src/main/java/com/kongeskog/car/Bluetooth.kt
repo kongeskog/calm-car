@@ -552,7 +552,7 @@ object Bluetooth {
      * Reads the car without waking it. Tesla's own client asks for one kind of data at a time, so this does
      * too. The battery, climate and doors are the reading; the rest is added if the car gives it.
      */
-    suspend fun read(context: Context, vin: String, quick: Boolean = false): NearReading = near(context, vin, quick) { link ->
+    suspend fun read(context: Context, vin: String, quick: Boolean = false, whole: Boolean = true): NearReading = near(context, vin, quick) { link ->
         val status = status(link, vin, quick)
         if (status.asleep()) return@near NearReading(status, null)
         val all = Vehicle.VehicleData.newBuilder()
@@ -566,7 +566,8 @@ object Bluetooth {
             { setGetMediaState(CarServer.GetMediaState.getDefaultInstance()) },
             { setGetSoftwareUpdateState(CarServer.GetSoftwareUpdateState.getDefaultInstance()) },
         )
-        for (extra in extras) {
+        // A glance leaves these out: they change slowly, and the last full reading still has them.
+        if (whole) for (extra in extras) {
             if (!link.alive) break
             try {
                 all.mergeFrom(data(link, vin, extra))
