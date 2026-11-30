@@ -20,7 +20,7 @@ Calm Car is an independent project. It is not made by, affiliated with or endors
 else sits between you and your car.
 
 <p>
-  <img src="docs/screenshots/home.png" width="240" alt="Home: car view, battery, quick actions">
+  <img src="docs/screenshots/demo.gif" width="240" alt="Home: live car view toggling locks, charge port, climate, trunk, windows, sentry and frunk">
   <img src="docs/screenshots/quick-controls.png" width="240" alt="Quick controls editor">
   <img src="docs/screenshots/charging.png" width="240" alt="Charging">
 </p>
