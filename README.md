@@ -61,6 +61,10 @@ The screenshots show a made-up car, not a real one.
   is opened to paste them into its search.
 - **More** (the gear): odometer, tire pressures, software version, installing a waiting update, Bluetooth,
   the Tesla account, units, switching between cars if the account has several, and what the month has cost.
+- **On the home screen**, if you turn it on (the gear, Show on home screen): the battery level and whether
+  the car is locked are offered to other apps on the phone, so a launcher can show them. The
+  [Kalmer](https://github.com/kongeskog/kalmer) launcher puts them beside the weather. Where the car is, is
+  never offered.
 - **Units:** miles or kilometres, °F or °C, psi or bar. They start as set in the car when a Tesla account
   says so, otherwise as usual for the phone's region, and can be changed under the gear.
 - **Charge notifications**, if you turn them on: one notification when the car has finished charging, or

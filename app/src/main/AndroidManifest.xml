@@ -47,6 +47,9 @@
         <!-- The charge-finished alarm. Only the system can reach it. -->
         <receiver android:name=".ChargeReceiver" android:exported="false" />
 
+        <!-- Battery level and lock for a home screen to show. Answers only while "Show on home screen" is on. -->
+        <provider android:name=".SummaryProvider" android:authorities="com.kongeskog.car.summary" android:exported="true" />
+
         <!-- Unlock on approach. Runs only while that setting is on. -->
         <service android:name=".PhoneKeyService" android:exported="false" android:foregroundServiceType="connectedDevice" />
         <receiver android:name=".BootReceiver" android:exported="false">

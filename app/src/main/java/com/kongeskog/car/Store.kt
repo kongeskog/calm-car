@@ -57,6 +57,7 @@ object Store {
         bluetoothAtLimit = prefs.getBoolean("bluetooth_at_limit", false)
         buzz = prefs.getBoolean("buzz", true)
         statusBar = prefs.getBoolean("status_bar", false)
+        shareSummary = prefs.getBoolean("share_summary", false)
         unitChoices = Unit3(choice("unit_miles"), choice("unit_fahrenheit"), choice("unit_psi"))
         approach = prefs.getBoolean("approach", false)
         approachMoved = prefs.getBoolean("approach_moved", false)
@@ -217,6 +218,16 @@ object Store {
         prefs.edit().putString("schedule_${kind.name}_$vin", o.toString()).apply()
     }
 
+    /** Whether other apps on the phone, a home screen for one, may be told the battery level and whether the car is locked. */
+    var shareSummary by mutableStateOf(false)
+        private set
+
+    fun saveShareSummary(on: Boolean) {
+        shareSummary = on
+        prefs.edit().putBoolean("share_summary", on).commit()
+        SummaryProvider.changed()
+    }
+
     /** Whether the phone buzzes when a command is over. */
     var buzz by mutableStateOf(true)
         private set
@@ -334,6 +345,7 @@ object Store {
     fun saveReading(o: JSONObject, at: Long) {
         o.remove("drive_state")
         prefs.edit().putString("reading", o.toString()).putLong("reading_at", at).apply()
+        SummaryProvider.changed()
     }
 
     private fun b64(b: ByteArray) = Base64.encodeToString(b, Base64.NO_WRAP)

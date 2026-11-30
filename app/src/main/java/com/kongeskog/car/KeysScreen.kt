@@ -60,6 +60,7 @@ fun SettingsScreen(
                 Value("${if (miles) "mi" else "km"} · ${if (fahrenheit) "°F" else "°C"}")
             }
             SettingRow("Vibrate when car responds", Store.buzz) { Store.saveBuzz(it) }
+            SettingRow("Show on home screen", Store.shareSummary) { Store.saveShareSummary(it) }
         }
         SettingRow("Status bar", Store.statusBar) { Store.saveStatusBar(it) }
         LineRow("Version") { Value(BuildConfig.VERSION_NAME) }
