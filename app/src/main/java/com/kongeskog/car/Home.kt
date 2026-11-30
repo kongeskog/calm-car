@@ -103,8 +103,12 @@ fun HomeScreen(open: (Page) -> Unit) {
                     Value(if (car.climateOn == true) "On · ${car.degrees(car.setC)}" else "${car.degrees(car.insideC)} inside")
                 }
                 LineRow("Location", bold = true, icon = Icons.Outlined.Place, onClick = { open(Page.LOCATION) }) {
-                    // How far away when the phone knows where it is itself; failing that the place, or how old.
-                    Value(Repo.position?.let { p -> Whereabouts.to(p)?.let { car.away(it.first) } ?: p.name ?: ago(p.at) }.orEmpty())
+                    // How far away when the phone knows where it is itself; failing that the place. How old the
+                    // position is only when it is old enough that the car may have moved since.
+                    Value(Repo.position?.let { p ->
+                        Whereabouts.to(p)?.let { car.away(it.first) } ?: p.name
+                            ?: if (nowSeconds() - p.at > STALE_SECONDS) "Last seen ${ago(p.at)}" else ""
+                    }.orEmpty())
                 }
                 LineRow("Schedule", bold = true, icon = Icons.Outlined.Timer, onClick = { open(Page.SCHEDULES) }) {
                     Value(Timed.entries.mapNotNull { Store.schedule(it)?.takeIf { s -> s.enabled } }.minByOrNull { it.minutes }?.let { car.timeOfDay(it.minutes) }.orEmpty())

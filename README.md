@@ -32,6 +32,7 @@ else sits between you and your car.
 <p>
   <img src="docs/screenshots/media.png" width="240" alt="Media">
   <img src="docs/screenshots/car.png" width="240" alt="Car details">
+  <img src="docs/screenshots/schedule-warm.png" width="240" alt="Schedule: warm the car at a set time">
 </p>
 
 <p>

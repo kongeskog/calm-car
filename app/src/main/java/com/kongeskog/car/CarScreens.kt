@@ -205,7 +205,10 @@ fun LocationScreen(onBack: () -> Unit) = CarScreen("Location", onBack) { car, id
             val away = Whereabouts.to(position)
             LineRow(position.name ?: "%.5f, %.5f".format(position.latitude, position.longitude), bold = true)
             if (away != null) LineRow(car.away(away.first)) { Value(if (away.first > 15) "to the ${compass(away.second)}" else "") }
-            LineRow("Seen ${ago(position.at)}") { SmallButton("Update", idle) { Repo.refresh(wake = Repo.asleep) } }
+            // Its age is said only once it is old enough that the car may have moved since.
+            LineRow(if (nowSeconds() - position.at > 10 * 60) "Last seen ${ago(position.at)}" else "Where the car is now") {
+                SmallButton("Update", idle) { Repo.refresh(wake = Repo.asleep) }
+            }
             if (position.name != null) LineRow("%.5f, %.5f".format(position.latitude, position.longitude))
             Column(Modifier.padding(16.dp)) {
                 WideButton("Open in Maps") { openInMaps(context, position, car.name)?.let(Repo::report) }

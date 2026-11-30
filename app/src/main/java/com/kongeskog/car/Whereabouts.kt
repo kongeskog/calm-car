@@ -44,6 +44,9 @@ object Whereabouts {
 
     /** Metres from the phone to [p] and the compass bearing towards it, or null without a recent fix. */
     fun to(p: Position): Pair<Float, Float>? {
+        // Never for the made-up car: its place is a public landmark, so a distance from it, in a screenshot,
+        // would say roughly where this phone is.
+        if (Repo.demo) return null
         val from = here?.takeIf { System.currentTimeMillis() - it.time < FRESH_MS } ?: return null
         val out = FloatArray(2)
         Location.distanceBetween(from.latitude, from.longitude, p.latitude, p.longitude, out)
