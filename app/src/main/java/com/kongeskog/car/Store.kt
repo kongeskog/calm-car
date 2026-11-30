@@ -56,6 +56,8 @@ object Store {
         bluetoothCar = prefs.getString("bluetooth_car", "").orEmpty()
         bluetoothAtLimit = prefs.getBoolean("bluetooth_at_limit", false)
         buzz = prefs.getBoolean("buzz", true)
+        showCar = prefs.getBoolean("show_car", true)
+        quickControls = QuickControl.parse(prefs.getString("quick_controls", null))
         statusBar = prefs.getBoolean("status_bar", false)
         shareSummary = prefs.getBoolean("share_summary", false)
         unitChoices = Unit3(choice("unit_miles"), choice("unit_fahrenheit"), choice("unit_psi"))
@@ -235,6 +237,25 @@ object Store {
     fun saveBuzz(on: Boolean) {
         buzz = on
         prefs.edit().putBoolean("buzz", on).apply()
+    }
+
+    /** Whether the home screen draws the car illustration above the quick actions. */
+    var showCar by mutableStateOf(true)
+        private set
+
+    fun saveShowCar(on: Boolean) {
+        showCar = on
+        prefs.edit().putBoolean("show_car", on).apply()
+    }
+
+    /** The four quick controls shown on the home screen, in order. */
+    var quickControls by mutableStateOf(QuickControl.DEFAULT)
+        private set
+
+    fun saveQuickControls(controls: List<QuickControl>) {
+        val clean = QuickControl.parse(QuickControl.serialize(controls))
+        quickControls = clean
+        prefs.edit().putString("quick_controls", QuickControl.serialize(clean)).apply()
     }
 
     /** Whether to say when the car has finished charging. Off unless asked for. */

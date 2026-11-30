@@ -1,6 +1,7 @@
 package com.kongeskog.car
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.material.icons.outlined.AcUnit
@@ -51,6 +53,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.LaunchedEffect
@@ -70,17 +73,30 @@ import com.mudita.mmd.components.text.TextMMD
 import kotlin.math.roundToInt
 
 @Composable
-fun HomeScreen(open: (Page) -> Unit) {
+fun HomeScreen(open: (Page) -> Unit, onCustomizeQuick: (Int?) -> Unit = {}) {
     val car = Repo.car
     val idle = Repo.busy == null
     val context = LocalContext.current
     Column(Modifier.fillMaxSize()) {
-        AppBar(car?.name ?: "Car") {
-            // Asking for an update is asking for the car as it is now, so a sleeping car is woken for it.
-            if (!Repo.signedOut && !Repo.unset) IconButton(onClick = { Repo.refresh(wake = Repo.asleep) }, enabled = idle) {
-                Icon(Icons.Outlined.Refresh, "Update")
+        if (car == null) {
+            AppBar("Car") {
+                if (!Repo.signedOut && !Repo.unset) IconButton(onClick = { Repo.refresh(wake = Repo.asleep) }, enabled = idle) {
+                    Icon(Icons.Outlined.Refresh, "Update")
+                }
+                IconButton(onClick = { open(Page.SETTINGS) }) { Icon(Icons.Outlined.Settings, "More") }
             }
-            IconButton(onClick = { open(Page.SETTINGS) }) { Icon(Icons.Outlined.Settings, "More") }
+        } else {
+            // Borderless header like Tesla's own app: lets the car name flow seamlessly into battery and car.
+            Row(
+                Modifier.fillMaxWidth().height(48.dp).padding(start = 16.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextMMD(car.name, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1)
+                if (!Repo.signedOut && !Repo.unset) IconButton(onClick = { Repo.refresh(wake = Repo.asleep) }, enabled = idle) {
+                    Icon(Icons.Outlined.Refresh, "Update")
+                }
+                IconButton(onClick = { open(Page.SETTINGS) }) { Icon(Icons.Outlined.Settings, "More") }
+            }
         }
         when {
             Repo.unset -> Welcome(onBluetooth = { open(Page.BLUETOOTH) }, onTesla = { open(Page.ACCOUNT) })
@@ -94,53 +110,93 @@ fun HomeScreen(open: (Page) -> Unit) {
                 else -> Note(Repo.problem ?: "Could not read the car", action = "Try again") { Repo.refresh() }
             }
             else -> {
-                Hero(car) { open(Page.CHARGING) }
-                HorizontalDividerMMD(thickness = 1.dp)
-                QuickActions(car)
-                HorizontalDividerMMD(thickness = 1.dp)
-                LineRow("Controls", bold = true, icon = Icons.Outlined.DirectionsCar, onClick = { open(Page.CONTROLS) })
-                LineRow("Climate", bold = true, icon = Icons.Outlined.Thermostat, onClick = { open(Page.CLIMATE) }) {
-                    Value(if (car.climateOn == true) "On · ${car.degrees(car.setC)}" else "${car.degrees(car.insideC)} inside")
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                    if (Store.showCar) {
+                        Box(Modifier.fillMaxWidth()) {
+                            Model3CarVisual(
+                                car.toVisualSpec(headlightsOn = Repo.pending == Command.Flash),
+                                Modifier
+                                    .clickable { open(if (Repo.demo) Page.CAR_PREVIEW else Page.CONTROLS) }
+                                    .padding(start = 20.dp, end = 20.dp, top = 4.dp),
+                            )
+                            Hero(car, Modifier.align(Alignment.TopStart)) { open(Page.CHARGING) }
+                        }
+                    } else {
+                        CompactHero(car) { open(Page.CHARGING) }
+                        HorizontalDividerMMD(thickness = 1.dp)
+                    }
+                    QuickActions(car) { slot ->
+                        Feedback.touch()
+                        onCustomizeQuick(slot)
+                    }
+                    HorizontalDividerMMD(thickness = 1.dp)
+                    LineRow("Controls", bold = true, icon = Icons.Outlined.DirectionsCar, onClick = { open(Page.CONTROLS) })
+                    LineRow("Climate", bold = true, icon = Icons.Outlined.Thermostat, onClick = { open(Page.CLIMATE) }) {
+                        Value(if (car.climateOn == true) "On · ${car.degrees(car.setC)}" else "${car.degrees(car.insideC)} inside")
+                    }
+                    LineRow("Location", bold = true, icon = Icons.Outlined.Place, onClick = { open(Page.LOCATION) }) {
+                        // How far away when the phone knows where it is itself; failing that the place. How old the
+                        // position is only when it is old enough that the car may have moved since.
+                        Value(Repo.position?.let { p ->
+                            Whereabouts.to(p)?.let { car.away(it.first) } ?: p.name
+                                ?: if (nowSeconds() - p.at > STALE_SECONDS) "Last seen ${ago(p.at)}" else ""
+                        }.orEmpty())
+                    }
+                    LineRow("Schedule", bold = true, icon = Icons.Outlined.Timer, onClick = { open(Page.SCHEDULES) }) {
+                        Value(Timed.entries.mapNotNull { Store.schedule(it)?.takeIf { s -> s.enabled } }.minByOrNull { it.minutes }?.let { car.timeOfDay(it.minutes) }.orEmpty())
+                    }
                 }
-                LineRow("Location", bold = true, icon = Icons.Outlined.Place, onClick = { open(Page.LOCATION) }) {
-                    // How far away when the phone knows where it is itself; failing that the place. How old the
-                    // position is only when it is old enough that the car may have moved since.
-                    Value(Repo.position?.let { p ->
-                        Whereabouts.to(p)?.let { car.away(it.first) } ?: p.name
-                            ?: if (nowSeconds() - p.at > STALE_SECONDS) "Last seen ${ago(p.at)}" else ""
-                    }.orEmpty())
-                }
-                LineRow("Schedule", bold = true, icon = Icons.Outlined.Timer, onClick = { open(Page.SCHEDULES) }) {
-                    Value(Timed.entries.mapNotNull { Store.schedule(it)?.takeIf { s -> s.enabled } }.minByOrNull { it.minutes }?.let { car.timeOfDay(it.minutes) }.orEmpty())
-                }
-                Spacer(Modifier.weight(1f))
                 StatusLine()
             }
         }
     }
 }
 
-/** The four things done most often, one tap each, as on Tesla's own home screen. */
+/**
+ * The four things done most often, one tap each, as on Tesla's own home screen. Long-press any control to
+ * replace or swap it. Actions that cannot be undone from the phone (frunk, remote start) ask in place first.
+ */
 @Composable
-private fun QuickActions(car: CarState) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        val tile = Modifier.weight(1f)
-        // When the car has not said whether it is locked, the button locks: the one that can do no harm.
-        when (car.locked) {
-            true -> QuickAction(Icons.Outlined.Lock, "Locked", false, Command.Unlock, tile)
-            false -> QuickAction(Icons.Outlined.LockOpen, "Unlocked", true, Command.Lock, tile)
-            null -> QuickAction(Icons.Outlined.Lock, "Lock", false, Command.Lock, tile)
+private fun QuickActions(car: CarState, onCustomize: (Int) -> Unit) {
+    var confirming by remember { mutableStateOf<QuickControl?>(null) }
+    BackHandler(confirming != null) { confirming = null }
+    val pendingConfirm = confirming
+    if (pendingConfirm != null) {
+        val (question, action) = pendingConfirm.confirm() ?: ("" to "")
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp).height(48.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextMMD(question, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, maxLines = 1)
+            SmallButton("No") { confirming = null }
+            Spacer(Modifier.width(8.dp))
+            SmallButton(action, Repo.busy == null) {
+                val command = pendingConfirm.command(car)
+                confirming = null
+                Repo.run(command)
+            }
         }
-        val warm = car.climateOn == true
-        // Off, the caption is how warm the cabin is now; on, what it is heading for.
-        QuickAction(
-            Icons.Outlined.AcUnit, if (warm) "To ${car.degrees(car.setC)}" else car.insideC?.let { "${car.degrees(it)} in" } ?: "Climate",
-            warm, Command.Climate(!warm), tile,
-        )
-        val port = car.portOpen == true
-        QuickAction(Icons.Outlined.EvStation, if (port) "Port open" else "Port", port, Command.Port(!port), tile)
-        val trunk = car.trunkOpen == true
-        QuickAction(Icons.Outlined.Luggage, if (trunk) "Trunk open" else "Trunk", trunk, Command.Trunk, tile)
+        return
+    }
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Store.quickControls.forEachIndexed { index, control ->
+            val command = control.command(car)
+            QuickAction(
+                icon = control.icon(car),
+                caption = control.label,
+                active = control.active(car),
+                pending = Repo.pending == command,
+                onLongClick = { onCustomize(index) },
+                modifier = Modifier.weight(1f),
+            ) {
+                val blocked = control.blocked(car)
+                when {
+                    blocked != null -> Repo.report(blocked)
+                    control.confirm() != null -> confirming = control
+                    else -> Repo.run(command)
+                }
+            }
+        }
     }
 }
 
@@ -148,41 +204,89 @@ private fun QuickActions(car: CarState) {
 private const val STALE_SECONDS = 10 * 60
 
 /**
- * The one thing most often wanted: how much charge, how far, and anything out of the ordinary. Tapping it
- * opens Charging, which is what a battery is tapped for.
+ * Compact Tesla-style battery and status badge anchored in the empty top-left corner above the car's nose.
+ * Tapping it opens Charging.
  */
 @Composable
-private fun Hero(car: CarState, onClick: () -> Unit) {
-    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp)) {
-        Row(verticalAlignment = Alignment.Bottom) {
-            TextMMD(car.battery?.let { "$it%" } ?: "–", fontSize = 56.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-            Spacer(Modifier.width(16.dp))
-            TextMMD(
-                car.range(), Modifier.weight(1f).padding(bottom = 10.dp), style = MaterialTheme.typography.titleLarge, maxLines = 1,
-            )
-            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "Charging", Modifier.padding(bottom = 12.dp))
+private fun Hero(car: CarState, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Column(modifier.widthIn(max = 176.dp).clickable(onClick = onClick).padding(start = 16.dp, top = 4.dp, end = 12.dp, bottom = 4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            BatteryBar(car.battery ?: 0, car.chargeLimit)
+            Spacer(Modifier.width(8.dp))
+            TextMMD(car.battery?.let { "$it%" } ?: "–", fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         }
-        BatteryBar(car.battery ?: 0, car.chargeLimit)
-        Spacer(Modifier.height(8.dp))
-        // One line for how the car is, as on Tesla's own app: what it is doing, anything out of the ordinary,
-        // and how old that is once it is old enough to matter. While it is being read, it says so; a still
-        // word, not a spinner, which an e-ink screen cannot draw without smearing.
-        val at = Repo.fetchedAt
-        val state = car.notices().take(2).joinToString(" · ").ifEmpty { if (car.driving == true) "Driving" else "Parked" }
-        val reading = Repo.busy?.takeIf { Repo.pending == null }
-        TextMMD(
-            when {
-                reading != null -> if (reading.startsWith("Waking")) "Waking the car…" else "Updating…"
-                // A sleeping car last spoke when it dozed off, so the age of what it said is how long it has slept.
-                Repo.asleep && at != null ->
-                    listOfNotNull("Asleep ${since(at)}".trim(), car.notices().firstOrNull { it != car.chargingText() }).joinToString(" · ")
-                // An old reading's charging time is no longer true, and the line has no room for it anyway.
-                at != null && nowSeconds() - at > STALE_SECONDS ->
-                    listOfNotNull("Last seen ${ago(at)}", car.notices().firstOrNull { it != car.chargingText() }).joinToString(" · ")
-                else -> state
-            },
-            style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
+        StatusSummary(car)
+    }
+}
+
+/** Text-only battery header shown when "Show car" is turned off in settings. */
+@Composable
+private fun CompactHero(car: CarState, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            BatteryBar(car.battery ?: 0, car.chargeLimit)
+            Spacer(Modifier.width(10.dp))
+            TextMMD(car.battery?.let { "$it%" } ?: "–", fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Spacer(Modifier.width(10.dp))
+            TextMMD("·  ${car.range()}", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1)
+            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "Charging", Modifier.size(22.dp))
+        }
+        Spacer(Modifier.height(4.dp))
+        StatusSummary(car)
+    }
+}
+
+@Composable
+private fun StatusSummary(car: CarState) {
+    val at = Repo.fetchedAt
+    val state = car.notices().take(1).joinToString(" · ").ifEmpty { if (car.driving == true) "Driving" else "Parked" }
+    val reading = Repo.busy?.takeIf { Repo.pending == null }
+    TextMMD(
+        when {
+            reading != null -> if (reading.startsWith("Waking")) "Waking the car…" else "Updating…"
+            Repo.asleep && at != null -> "Asleep ${since(at)}".trim()
+            at != null && nowSeconds() - at > STALE_SECONDS -> "Last seen ${ago(at)}"
+            else -> state
+        },
+        style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/**
+ * Interactive preview of every Model 3 visual state on e-ink. Only reachable in `--ez demo true` mode,
+ * by tapping the car on Home.
+ */
+@Composable
+fun CarPreviewScreen(onBack: () -> Unit) {
+    var spec by remember { mutableStateOf(Repo.car?.toVisualSpec() ?: CarVisualSpec()) }
+    Column(Modifier.fillMaxSize()) {
+        AppBar("Car preview", onBack)
+        Model3CarVisual(spec, Modifier.padding(horizontal = 22.dp, vertical = 2.dp))
+        HorizontalDividerMMD(thickness = 1.dp)
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            SettingRow("Locked (mirrors folded)", spec.locked) { spec = spec.copy(locked = it) }
+            SettingRow("Front left door", spec.frontLeftDoorOpen) { spec = spec.copy(frontLeftDoorOpen = it) }
+            SettingRow("Rear left door", spec.rearLeftDoorOpen) { spec = spec.copy(rearLeftDoorOpen = it) }
+            SettingRow("Front right door", spec.frontRightDoorOpen) { spec = spec.copy(frontRightDoorOpen = it) }
+            SettingRow("Rear right door", spec.rearRightDoorOpen) { spec = spec.copy(rearRightDoorOpen = it) }
+            SettingRow("Windows vented", spec.frontLeftWindowOpen || spec.rearLeftWindowOpen) {
+                spec = spec.copy(frontLeftWindowOpen = it, rearLeftWindowOpen = it)
+            }
+            SettingRow("Frunk open", spec.frunkOpen) { spec = spec.copy(frunkOpen = it) }
+            SettingRow("Trunk open", spec.trunkOpen) { spec = spec.copy(trunkOpen = it) }
+            SettingRow("Charge port open", spec.chargePortOpen) {
+                spec = spec.copy(chargePortOpen = it, charging = if (!it) false else spec.charging)
+            }
+            SettingRow("Charging cable", spec.charging) {
+                spec = spec.copy(charging = it, chargePortOpen = if (it) true else spec.chargePortOpen)
+            }
+            SettingRow("Climate airflow", spec.climateOn) { spec = spec.copy(climateOn = it) }
+            SettingRow("Sentry mode", spec.sentryOn) { spec = spec.copy(sentryOn = it) }
+            SettingRow("Headlights", spec.headlightsOn) { spec = spec.copy(headlightsOn = it) }
+            Column(Modifier.padding(16.dp)) {
+                WideButton("Reset to locked") { spec = CarVisualSpec() }
+            }
+        }
     }
 }
 

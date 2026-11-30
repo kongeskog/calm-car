@@ -32,13 +32,16 @@ import com.mudita.mmd.components.text_field.TextFieldMMD
 @Composable
 fun SettingsScreen(
     onBack: () -> Unit, onCar: () -> Unit, onTesla: () -> Unit, onBluetooth: () -> Unit, onCars: () -> Unit, onCost: () -> Unit,
-    onUnits: () -> Unit,
+    onUnits: () -> Unit, onQuickControls: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize()) {
         AppBar("More", onBack)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-        if (Repo.car != null) LineRow("Car", onClick = onCar) {
-            Repo.car?.let { car -> car.odometerMiles?.let { Value(car.distance(it)) } }
+        if (Repo.car != null) LineRow("Car", bold = Repo.car?.updateReady == true, onClick = onCar) {
+            Repo.car?.let { car ->
+                if (car.updateReady) Value("Update ready")
+                else car.odometerMiles?.let { Value(car.distance(it)) }
+            }
         }
         // Says only whether there are credentials; the secret is never shown.
         // The two ways of reaching the car. Either is enough, and with both, Bluetooth is tried first.
@@ -59,6 +62,8 @@ fun SettingsScreen(
                 val (miles, fahrenheit, _) = Repo.car?.let { Triple(it.miles, it.fahrenheit, it.psi) } ?: Repo.units()
                 Value("${if (miles) "mi" else "km"} · ${if (fahrenheit) "°F" else "°C"}")
             }
+            LineRow("Quick controls", onClick = onQuickControls)
+            SettingRow("Show car", Store.showCar) { Store.saveShowCar(it) }
             SettingRow("Vibrate when car responds", Store.buzz) { Store.saveBuzz(it) }
             SettingRow("Show on home screen", Store.shareSummary) { Store.saveShareSummary(it) }
         }

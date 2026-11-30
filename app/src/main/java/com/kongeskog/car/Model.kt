@@ -73,9 +73,17 @@ data class CarState(
     val wheelHeat: Boolean? = null,
     /** Doors standing open, worded for the screen. */
     val doorsOpen: List<String> = emptyList(),
+    val frontLeftDoorOpen: Boolean = false,
+    val frontRightDoorOpen: Boolean = false,
+    val rearLeftDoorOpen: Boolean = false,
+    val rearRightDoorOpen: Boolean = false,
     val trunkOpen: Boolean? = null,
     val frunkOpen: Boolean? = null,
     val windowsOpen: Boolean? = null,
+    val frontLeftWindowOpen: Boolean = false,
+    val frontRightWindowOpen: Boolean = false,
+    val rearLeftWindowOpen: Boolean = false,
+    val rearRightWindowOpen: Boolean = false,
     val sentry: Boolean? = null,
     val odometerMiles: Double? = null,
     val version: String? = null,
@@ -175,9 +183,17 @@ fun parseState(o: JSONObject): CarState {
             .mapNotNull { seat -> climate.int(seat.field)?.let { seat to it } }.toMap(),
         wheelHeat = climate.flag("steering_wheel_heater"),
         doorsOpen = doors,
+        frontLeftDoorOpen = open("df") == true,
+        frontRightDoorOpen = open("pf") == true,
+        rearLeftDoorOpen = open("dr") == true,
+        rearRightDoorOpen = open("pr") == true,
         trunkOpen = open("rt"),
         frunkOpen = open("ft"),
         windowsOpen = if (windows.isEmpty()) null else windows.any { it },
+        frontLeftWindowOpen = open("fd_window") == true,
+        frontRightWindowOpen = open("fp_window") == true,
+        rearLeftWindowOpen = open("rd_window") == true,
+        rearRightWindowOpen = open("rp_window") == true,
         sentry = vehicle.flag("sentry_mode"),
         odometerMiles = vehicle.num("odometer"),
         version = vehicle.text("car_version")?.substringBefore(' '),
@@ -306,7 +322,13 @@ fun CarState.after(c: Command): CarState = when (c) {
     is Command.Port -> copy(portOpen = c.open)
     Command.Trunk -> copy(trunkOpen = trunkOpen?.not())
     Command.Frunk -> copy(frunkOpen = true)
-    is Command.Windows -> copy(windowsOpen = c.vent)
+    is Command.Windows -> copy(
+        windowsOpen = c.vent,
+        frontLeftWindowOpen = c.vent,
+        frontRightWindowOpen = c.vent,
+        rearLeftWindowOpen = c.vent,
+        rearRightWindowOpen = c.vent,
+    )
     is Command.Sentry -> copy(sentry = c.on)
     Command.InstallUpdate -> copy(updateReady = false)
     Command.Flash, Command.Honk, Command.Start -> this
@@ -323,7 +345,7 @@ class Reading(val data: JSONObject, val at: Long, val asleep: Boolean)
 class Asleep : Exception("The car is asleep")
 
 /** Something the person can act on, already worded for the screen. */
-class CarError(message: String) : Exception(message)
+open class CarError(message: String) : Exception(message)
 
 /** One of the cars on the account, for choosing between them. */
 data class CarRef(val vin: String, val name: String)

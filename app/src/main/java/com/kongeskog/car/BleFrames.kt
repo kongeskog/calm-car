@@ -89,7 +89,7 @@ fun readBleAnswer(reply: ByteArray): BleAnswer {
     } catch (e: com.google.protobuf.InvalidProtocolBufferException) {
         throw CarError("The car's reply made no sense. It may still have acted.")
     }
-    if (m.hasNominalError()) throw CarError("The car refused: ${words(m.nominalError.genericError.name.removePrefix("GENERICERROR_"))}")
+    if (m.hasNominalError()) throw Refused(words(m.nominalError.genericError.name.removePrefix("GENERICERROR_")))
     if (!m.hasCommandStatus()) return BleAnswer.DONE
     return when (m.commandStatus.operationStatus) {
         Vcsec.OperationStatus_E.OPERATIONSTATUS_WAIT -> BleAnswer.BUSY

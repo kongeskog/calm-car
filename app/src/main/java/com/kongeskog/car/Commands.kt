@@ -134,11 +134,34 @@ fun Command.encode(): Encoded = when (this) {
 /** What the app's schedules are called in the car's own list. */
 private const val SCHEDULE_NAME = "Car app"
 
+/** The car answered a command itself and refused it, with [reason] as it gave it. */
+class Refused(val reason: String) : CarError("The car refused: ${reason.ifBlank { "no reason given" }}")
+
+/**
+ * Whether the car's refusal [reason] means it is already in the state [this] asked for — for example
+ * `"already closed"` on a stale reading after the charge port shut itself before sleep.
+ */
+fun Command.alreadySo(reason: String): Boolean {
+    val r = reason.trim().lowercase().replace('_', ' ')
+    return when (this) {
+        is Command.Port -> if (open) r == "already open" else r == "already closed"
+        is Command.Charge -> if (start) r == "already started" || r == "charging" else r == "not charging" || r == "already stopped"
+        is Command.ChargeLimit -> r == "already set"
+        is Command.Climate -> if (on) r == "already on" else r == "already off"
+        is Command.Defrost -> if (on) r == "already on" else r == "already off"
+        is Command.Sentry -> if (on) r == "already on" else r == "already off"
+        is Command.Windows -> if (vent) r == "already open" || r == "already vented" else r == "already closed"
+        Command.Lock -> r == "already locked"
+        Command.Unlock -> r == "already unlocked"
+        else -> false
+    }
+}
+
 /** Checks the car's own answer to a command. An empty answer means it was done. */
 fun checkReply(domain: Domain, reply: ByteArray) {
     if (domain == Domain.DOMAIN_VEHICLE_SECURITY) {
         val m = Vcsec.FromVCSECMessage.parseFrom(reply)
-        if (m.hasNominalError()) throw CarError("The car refused: ${words(m.nominalError.genericError.name.removePrefix("GENERICERROR_"))}")
+        if (m.hasNominalError()) throw Refused(words(m.nominalError.genericError.name.removePrefix("GENERICERROR_")))
         if (m.hasCommandStatus()) when (m.commandStatus.operationStatus) {
             Vcsec.OperationStatus_E.OPERATIONSTATUS_WAIT -> throw Busy()
             Vcsec.OperationStatus_E.OPERATIONSTATUS_ERROR -> throw CarError("The car could not do that")
@@ -147,7 +170,7 @@ fun checkReply(domain: Domain, reply: ByteArray) {
     } else {
         val status = CarServer.Response.parseFrom(reply).actionStatus
         if (status.result == CarServer.OperationStatus_E.OPERATIONSTATUS_ERROR) {
-            throw CarError("The car refused: ${status.resultReason.plainText.ifBlank { "no reason given" }}")
+            throw Refused(status.resultReason.plainText)
         }
     }
 }

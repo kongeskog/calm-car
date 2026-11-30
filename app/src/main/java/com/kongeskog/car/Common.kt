@@ -7,8 +7,13 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -154,7 +159,6 @@ fun CarState.notices(): List<String> = buildList {
     if (tireWarning) add("Check tires")
     if (pluggedIn) add(chargingText())
     if (sentry == true) add("Sentry on")
-    if (updateReady) add("Update ready")
 }
 
 fun CarState.seatName(seat: Seat): String = when (seat) {
@@ -350,29 +354,42 @@ fun ConfirmRow(label: String, action: String?, question: String, command: Comman
 }
 
 /**
- * One of the home screen's quick actions: a large icon that is the button, with what it shows underneath.
+ * One of the home screen's quick actions: an icon-only button, as in Tesla's own app.
  * The icon is the state (a closed or an open lock), and a heavier border marks something that is on or open.
- * One tap sends [command].
+ * One tap sends the command; a long press opens the quick-controls editor.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun QuickAction(icon: ImageVector, caption: String, active: Boolean, command: Command, modifier: Modifier = Modifier) {
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        OutlinedButtonMMD(
-            onClick = { Repo.run(command) }, modifier = Modifier.fillMaxWidth().height(56.dp), enabled = Repo.busy == null,
-            contentPadding = PaddingValues(0.dp), border = BorderStroke(if (active) 3.dp else 1.dp, Color.Black),
-        ) {
-            if (Repo.pending == command) {
-                TextMMD(WAITING, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, maxLines = 1)
-            } else {
-                Icon(icon, caption, Modifier.size(28.dp))
-            }
+fun QuickAction(
+    icon: ImageVector,
+    caption: String,
+    active: Boolean,
+    pending: Boolean,
+    enabled: Boolean = Repo.busy == null,
+    onLongClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(8.dp)
+    Box(
+        modifier
+            .height(48.dp)
+            .clip(shape)
+            .border(if (active) 3.dp else 1.dp, Color.Black, shape)
+            .combinedClickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                enabled = enabled,
+                onLongClick = onLongClick,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (pending) {
+            TextMMD(WAITING, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, maxLines = 1)
+        } else {
+            Icon(icon, caption, Modifier.size(26.dp))
         }
-        Spacer(Modifier.height(4.dp))
-        // Smaller than body text so that "Port open" fits a quarter of the screen; the icon carries the meaning.
-        TextMMD(
-            caption, fontSize = 14.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip,
-            fontWeight = if (active) FontWeight.Bold else null,
-        )
     }
 }
 
@@ -465,21 +482,33 @@ fun <T> dialled(actual: T, send: (T) -> Unit): Dial<T> {
 }
 
 /**
- * The battery as a thin outlined bar, with a tick where charging will stop. Thin on purpose: a large black
- * area is slow to draw on e-ink and ghosts when it changes.
+ * Compact Tesla-style battery glyph with charge fill and a subtle tick where charging will stop.
+ * Small on purpose: fits inline beside the percentage and range, and minimizes e-ink redraw area.
  */
 @Composable
 fun BatteryBar(percent: Int, limit: Int?, modifier: Modifier = Modifier) {
-    Canvas(modifier.fillMaxWidth().height(14.dp)) {
-        val line = 2.dp.toPx()
+    Canvas(modifier.width(38.dp).height(16.dp)) {
+        val line = 1.6.dp.toPx()
+        val capW = 3.dp.toPx()
+        val capGap = 1.5.dp.toPx()
+        val bodyW = size.width - capW - capGap
         val corner = CornerRadius(3.dp.toPx())
-        drawRoundRect(Color.Black, Offset(line / 2, line / 2), Size(size.width - line, size.height - line), corner, Stroke(line))
-        val inner = size.width - 4 * line
-        drawRect(Color.Black, Offset(2 * line, 2 * line), Size(inner * percent.coerceIn(0, 100) / 100f, size.height - 4 * line))
+        drawRoundRect(Color.Black, Offset(line / 2, line / 2), Size(bodyW - line, size.height - line), corner, Stroke(line))
+        // Battery positive terminal nub on the right.
+        val capH = size.height * 0.46f
+        drawRoundRect(
+            Color.Black,
+            Offset(bodyW + capGap, (size.height - capH) / 2f),
+            Size(capW, capH),
+            CornerRadius(1.dp.toPx()),
+        )
+        val pad = line * 1.8f
+        val innerW = (bodyW - 2 * pad).coerceAtLeast(0f)
+        val innerH = (size.height - 2 * pad).coerceAtLeast(0f)
+        drawRect(Color.Black, Offset(pad, pad), Size(innerW * percent.coerceIn(0, 100) / 100f, innerH))
         if (limit != null && limit in 1..99) {
-            val x = 2 * line + inner * limit / 100f
-            // White under black, so the tick shows whether it falls on the filled part or the empty one.
-            drawLine(Color.White, Offset(x, line), Offset(x, size.height - line), 3 * line)
+            val x = pad + innerW * limit / 100f
+            drawLine(Color.White, Offset(x, line), Offset(x, size.height - line), 2.4f * line)
             drawLine(Color.Black, Offset(x, 0f), Offset(x, size.height), line)
         }
     }

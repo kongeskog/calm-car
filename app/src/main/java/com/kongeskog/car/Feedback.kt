@@ -25,4 +25,16 @@ object Feedback {
     fun done() = buzz(longArrayOf(0, 40))
 
     fun failed() = buzz(longArrayOf(0, 40, 120, 40))
+
+    /** Short haptic click for UI long-presses, using the touch channel so Do Not Disturb never mutes it. */
+    fun touch() {
+        try {
+            val use = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION).build()
+            @Suppress("DEPRECATION")
+            Store.app.getSystemService(Vibrator::class.java)
+                ?.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK), use)
+        } catch (e: Exception) {
+            // A phone that cannot vibrate just stays quiet.
+        }
+    }
 }

@@ -20,24 +20,23 @@ Calm Car is an independent project. It is not made by, affiliated with or endors
 else sits between you and your car.
 
 <p>
-  <img src="docs/screenshots/home.png" width="240" alt="Home: battery, range, quick actions">
-  <img src="docs/screenshots/climate.png" width="240" alt="Climate">
+  <img src="docs/screenshots/home.png" width="240" alt="Home: car view, battery, quick actions">
+  <img src="docs/screenshots/quick-controls.png" width="240" alt="Quick controls editor">
   <img src="docs/screenshots/charging.png" width="240" alt="Charging">
 </p>
 <p>
+  <img src="docs/screenshots/climate.png" width="240" alt="Climate">
   <img src="docs/screenshots/controls.png" width="240" alt="Controls">
   <img src="docs/screenshots/seats.png" width="240" alt="Seat heaters">
-  <img src="docs/screenshots/location.png" width="240" alt="Location">
 </p>
 <p>
+  <img src="docs/screenshots/location.png" width="240" alt="Location">
   <img src="docs/screenshots/media.png" width="240" alt="Media">
   <img src="docs/screenshots/car.png" width="240" alt="Car details">
-  <img src="docs/screenshots/schedule-warm.png" width="240" alt="Schedule: warm the car at a set time">
 </p>
-
 <p>
+  <img src="docs/screenshots/schedule-warm.png" width="240" alt="Schedule: warm the car at a set time">
   <img src="docs/screenshots/welcome.png" width="240" alt="First launch: choose Bluetooth or a Tesla account">
-  <img src="docs/screenshots/bluetooth-setup.png" width="240" alt="Adding the phone as a key">
   <img src="docs/screenshots/bluetooth.png" width="240" alt="Bluetooth: unlock on approach">
 </p>
 
@@ -45,14 +44,17 @@ The screenshots show a made-up car, not a real one.
 
 ## What it does
 
-- **Home:** battery, range and a charge bar with the limit marked (tap it for Charging); one line for how
-  the car is (parked, charging, a door, trunk or window open, sentry, an update, and "Last seen 1h ago" once
-  the reading is old); and four one-tap
-  icon buttons for lock, climate, charge port and trunk. The icon is the state: the lock is drawn open when
-  the car is unlocked, and a heavier border marks what is on or open.
+- **Home:** a black-and-white Model 3 illustration showing live locks (folded mirrors), doors, vented windows,
+  frunk, trunk, charge port, charging cable, climate airflow, sentry mode and headlight flash (can be toggled
+  off under the gear, Show car); compact battery percentage and charge bar with the limit marked (tap it for
+  Charging); one status line (parked, driving, asleep, charging, open doors/trunks/windows, sentry, or
+  "Last seen 1h ago"); and four customizable one-tap quick controls (lock, climate, charge port and trunk by
+  default—long-press any button, or open the gear then Quick controls, to replace or swap them with a tap).
+  The icon is the state, and a heavier border marks what is on or open.
 - **Climate:** inside and outside temperature, on and off, set temperature, defrost, seat and steering wheel
   heaters, keep-on, dog and camp modes, cabin overheat protection and the temperature it steps in at.
-- **Charging:** status, start and stop, power and energy added, charge limit, charging current, charge port.
+- **Charging:** battery percentage and range, status, start and stop, power and energy added, charge limit,
+  charging current, charge port.
 - **Controls:** trunk, frunk, windows, sentry, flash lights, honk, remote start, and media (play or pause,
   previous, next, volume).
 - **Schedule:** warm the car, or start charging, at a set time on weekdays or every day.

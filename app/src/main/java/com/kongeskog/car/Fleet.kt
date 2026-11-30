@@ -229,8 +229,9 @@ class Fleet(
                 val reply = exchange(vin, out.message)
                 resynced = session.accept(out, reply)
                 if (resynced) save()
-                checkReply(domain, session.open(out, reply))
+                val opened = session.open(out, reply)
                 seenOnline = nowSeconds()
+                checkReply(domain, opened)
                 return
             } catch (e: Fault) {
                 if (e.code == MessageFault_E.MESSAGEFAULT_ERROR_UNKNOWN_KEY_ID) Store.paired = false

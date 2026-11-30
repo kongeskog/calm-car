@@ -118,16 +118,30 @@ fun nearJson(vin: String, status: Vcsec.VehicleStatus?, data: Vehicle.VehicleDat
         vehicle.put("locked", status.vehicleLockState != Vcsec.VehicleLockState_E.VEHICLELOCKSTATE_UNLOCKED &&
             status.vehicleLockState != Vcsec.VehicleLockState_E.VEHICLELOCKSTATE_SELECTIVE_UNLOCKED)
         // Shut is the value that is left out, so a status with no doors in it means every door is shut.
+        // Unknown states are left alone rather than marked open, so they never clobber a real reading.
         run {
             val c = status.closureStatuses
-            fun shut(s: Vcsec.ClosureState_E) = if (s == Vcsec.ClosureState_E.CLOSURESTATE_CLOSED) 0 else 1
-            vehicle.put("df", shut(c.frontDriverDoor))
-            vehicle.put("pf", shut(c.frontPassengerDoor))
-            vehicle.put("dr", shut(c.rearDriverDoor))
-            vehicle.put("pr", shut(c.rearPassengerDoor))
-            vehicle.put("rt", shut(c.rearTrunk))
-            vehicle.put("ft", shut(c.frontTrunk))
-            o.child("charge_state").put("charge_port_door_open", shut(c.chargePort) == 1)
+            fun open(s: Vcsec.ClosureState_E): Boolean? = when (s) {
+                Vcsec.ClosureState_E.CLOSURESTATE_CLOSED,
+                Vcsec.ClosureState_E.CLOSURESTATE_FAILED_UNLATCH -> false
+                Vcsec.ClosureState_E.CLOSURESTATE_OPEN,
+                Vcsec.ClosureState_E.CLOSURESTATE_AJAR,
+                Vcsec.ClosureState_E.CLOSURESTATE_OPENING,
+                Vcsec.ClosureState_E.CLOSURESTATE_CLOSING -> true
+                Vcsec.ClosureState_E.CLOSURESTATE_UNKNOWN,
+                Vcsec.ClosureState_E.UNRECOGNIZED -> null
+            }
+            fun door(key: String, s: Vcsec.ClosureState_E) {
+                open(s)?.let { vehicle.put(key, if (it) 1 else 0) }
+            }
+            door("df", c.frontDriverDoor)
+            door("pf", c.frontPassengerDoor)
+            door("dr", c.rearDriverDoor)
+            door("pr", c.rearPassengerDoor)
+            door("rt", c.rearTrunk)
+            door("ft", c.frontTrunk)
+            val fromChargeState = data != null && data.hasChargeState() && data.chargeState.hasChargePortDoorOpen()
+            if (!fromChargeState) open(c.chargePort)?.let { o.child("charge_state").put("charge_port_door_open", it) }
         }
     }
 

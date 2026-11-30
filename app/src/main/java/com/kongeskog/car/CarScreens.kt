@@ -119,6 +119,7 @@ fun OverheatScreen(onBack: () -> Unit) = CarScreen("Overheat protection", onBack
 fun ChargingScreen(onBack: () -> Unit) = CarScreen("Charging", onBack) { car, idle ->
     var limit by dialled(car.chargeLimit) { it?.let { p -> Repo.run(Command.ChargeLimit(p)) } }
     var amps by dialled(car.amps) { it?.let { a -> Repo.run(Command.Amps(a)) } }
+    LineRow(car.battery?.let { "$it%" } ?: "–", bold = true, icon = Icons.Outlined.BatteryChargingFull) { Value(car.range()) }
     ActionRow(
         car.chargingText(),
         when {

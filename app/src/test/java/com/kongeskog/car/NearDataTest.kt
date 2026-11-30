@@ -94,6 +94,39 @@ class NearDataTest {
         assertEquals(true, car.locked)
     }
 
+    @Test fun unknownClosureStatesDoNotMarkClosuresOpen() {
+        val earlier = nearJson(
+            VIN, null,
+            Vehicle.VehicleData.newBuilder()
+                .setChargeState(Vehicle.ChargeState.newBuilder().setChargePortDoorOpen(false))
+                .build(),
+            null,
+        )
+        val statusWithUnknown = Vcsec.VehicleStatus.newBuilder()
+            .setVehicleLockState(Vcsec.VehicleLockState_E.VEHICLELOCKSTATE_LOCKED)
+            .setClosureStatuses(
+                Vcsec.ClosureStatuses.newBuilder()
+                    .setChargePort(Vcsec.ClosureState_E.CLOSURESTATE_UNKNOWN)
+                    .setFrontDriverDoor(Vcsec.ClosureState_E.CLOSURESTATE_UNKNOWN)
+                    .setRearTrunk(Vcsec.ClosureState_E.CLOSURESTATE_FAILED_UNLATCH),
+            )
+            .build()
+        val asleepCar = parseState(nearJson(VIN, statusWithUnknown, null, earlier))
+        assertEquals(false, asleepCar.portOpen)
+        assertEquals(emptyList<String>(), asleepCar.doorsOpen)
+        assertEquals(false, asleepCar.trunkOpen)
+
+        // Awake reading with explicit chargeState.chargePortDoorOpen=false is never overwritten by VCSEC status.
+        val awakeData = Vehicle.VehicleData.newBuilder()
+            .setChargeState(Vehicle.ChargeState.newBuilder().setChargePortDoorOpen(false))
+            .build()
+        val awakeStatus = Vcsec.VehicleStatus.newBuilder()
+            .setClosureStatuses(Vcsec.ClosureStatuses.newBuilder().setChargePort(Vcsec.ClosureState_E.CLOSURESTATE_OPEN))
+            .build()
+        val awakeCar = parseState(nearJson(VIN, awakeStatus, awakeData, earlier))
+        assertEquals(false, awakeCar.portOpen)
+    }
+
     @Test fun vinsAreTidiedAndChecked() {
         assertEquals(VIN, tidyVin(" 5yj3e1ea0mf000000 "))
         assertEquals(VIN, tidyVin("5YJ3E1EA-0MF000000"))

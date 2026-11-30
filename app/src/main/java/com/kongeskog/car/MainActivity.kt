@@ -55,10 +55,15 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun App() {
     val stack = remember { mutableStateListOf<Page>() }
+    var quickControlsSlot by remember { mutableStateOf<Int?>(null) }
     fun pop() {
         stack.removeAt(stack.lastIndex)
     }
     val open: (Page) -> Unit = { stack.add(it) }
+    val openQuickControls: (Int?) -> Unit = { slot ->
+        quickControlsSlot = slot
+        stack.add(Page.QUICK_CONTROLS)
+    }
     BackHandler(stack.isNotEmpty()) { pop() }
 
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -72,10 +77,12 @@ private fun App() {
             Page.OVERHEAT -> OverheatScreen(::pop)
             Page.CHARGING -> ChargingScreen(::pop)
             Page.CONTROLS -> ControlsScreen(::pop, open)
+            Page.CAR_PREVIEW -> CarPreviewScreen(::pop)
+            Page.QUICK_CONTROLS -> QuickControlsScreen(quickControlsSlot, ::pop)
             Page.MEDIA -> MediaScreen(::pop)
             Page.CAR -> AboutCarScreen(::pop)
             Page.LOCATION -> LocationScreen(::pop)
-            Page.SETTINGS -> SettingsScreen(::pop, onCar = { open(Page.CAR) }, onTesla = { open(Page.ACCOUNT) }, onBluetooth = { open(Page.BLUETOOTH) }, onCars = { open(Page.CARS) }, onCost = { open(Page.COST) }, onUnits = { open(Page.UNITS) })
+            Page.SETTINGS -> SettingsScreen(::pop, onCar = { open(Page.CAR) }, onTesla = { open(Page.ACCOUNT) }, onBluetooth = { open(Page.BLUETOOTH) }, onCars = { open(Page.CARS) }, onCost = { open(Page.COST) }, onUnits = { open(Page.UNITS) }, onQuickControls = { openQuickControls(null) })
             Page.UNITS -> UnitsScreen(::pop)
             Page.VIN -> VinScreen(::pop)
             Page.COST -> CostScreen(::pop)
@@ -83,7 +90,7 @@ private fun App() {
             Page.BLUETOOTH -> BluetoothScreen(::pop, onVin = { open(Page.VIN) })
             Page.KEYS -> KeysScreen(::pop)
             Page.ACCOUNT -> AccountScreen(::pop, onKeys = { open(Page.KEYS) })
-            null -> HomeScreen(open)
+            null -> HomeScreen(open, openQuickControls)
         }
     }
 }

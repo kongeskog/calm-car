@@ -282,12 +282,17 @@ object Repo {
      * the controls are free again as soon as the car has answered the command itself, and a new command or
      * reading simply replaces this one.
      */
-    private fun confirmLater() {
+    private fun confirmLater(delayMs: Long = 4_000) {
         confirming?.cancel()
         confirming = scope.launch {
-            delay(4000)
+            if (delayMs > 0) delay(delayMs)
+            val free = demo || nearbyOnly || Bluetooth.connected(Store.vin)
+            // Near the monthly budget, a Fleet read would only return Tesla's old cached copy.
+            if (!free && !Usage.allows(Usage.Kind.READ)) return@launch
             try {
-                read()
+                val r = state()
+                // Never overwrite what an awake car just reported with an older cached snapshot.
+                if (!r.asleep || free) take(r)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -464,6 +469,22 @@ object Repo {
     private fun neverSent(e: IOException) = e is java.net.UnknownHostException || e is java.net.ConnectException ||
         (e is java.net.SocketTimeoutException && e.message?.contains("connect", ignoreCase = true) == true)
 
+    /**
+     * Handles a refusal from the car itself. Returns true when the refusal means the car is already in the
+     * requested state (such as `"already closed"` after a stale cached reading), updating the screen immediately
+     * instead of getting stuck. Either way, an awake car is quietly re-read so stale state clears.
+     */
+    private fun handleRefused(command: Command, security: Boolean, e: Refused): Boolean {
+        if (!security) asleep = false
+        if (command.alreadySo(e.reason)) {
+            car = car?.after(command)
+            confirmLater(1_500)
+            return true
+        }
+        if (!asleep || nearbyOnly || Bluetooth.connected(Store.vin)) confirmLater(1_500)
+        return false
+    }
+
     private suspend fun carryOut(command: Command) {
         val vin = vin()
         // Bluetooth first where the car takes it: it is free, needs no signal and does not wake anything at
@@ -483,17 +504,21 @@ object Repo {
                     // Waking over Bluetooth costs nothing, unlike a wake through Tesla.
                     busy = "Waking the car"
                     if (!Bluetooth.wake(Store.app, vin)) throw CarError("The car did not wake")
+                    asleep = false
                     busy = "Sending to the car"
                     Bluetooth.send(Store.app, vin, command, quick = true)
                 }
                 asleep = false
                 car = car?.after(command)
                 // The connection is open now, so the look afterwards is free too.
-                confirmLater()
+                if (command != Command.Flash && command != Command.Honk && command != Command.Start) confirmLater()
                 return
             } catch (e: NotReached) {
                 Log.i("Car", "bluetooth first: ${e.message}")
                 busy = "Sending to the car"
+            } catch (e: Refused) {
+                if (handleRefused(command, security, e)) return
+                throw e
             } catch (e: CarError) {
                 // A command that only sets a value can safely go through Tesla as well. One that flips or
                 // steps what is there cannot, as the car may have acted on the first.
@@ -505,6 +530,7 @@ object Repo {
         suspend fun wake() {
             busy = "Waking the car"
             if (!link.wake(vin)) throw CarError("The car did not wake")
+            asleep = false
             busy = "Sending to the car"
         }
         try {
@@ -516,13 +542,21 @@ object Repo {
                 wake()
                 link.send(vin, command)
             }
+        } catch (e: Refused) {
+            if (handleRefused(command, security, e)) return
+            throw e
         } catch (e: java.io.IOException) {
             if (neverSent(e)) {
                 // Never reaching Tesla is plain: nothing was sent. If this phone's Bluetooth key is on the car
                 // and the command is one the car takes over Bluetooth, that is the way through with no signal.
                 if (triedNearby || nearbyOnly || !nearbyCan(command)) throw e
                 busy = "No signal. Trying Bluetooth"
-                Bluetooth.send(Store.app, vin, command)
+                try {
+                    Bluetooth.send(Store.app, vin, command)
+                } catch (r: Refused) {
+                    if (handleRefused(command, security, r)) return
+                    throw r
+                }
                 car = car?.after(command)
                 return
             }
@@ -533,6 +567,6 @@ object Repo {
         }
         asleep = false
         car = car?.after(command)
-        confirmLater()
+        if (command != Command.Flash && command != Command.Honk && command != Command.Start) confirmLater()
     }
 }

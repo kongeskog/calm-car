@@ -89,7 +89,7 @@ class ModelTest {
         assertTrue(car.updateReady)
         assertEquals("40 · 40 psi", car.pressures(0))
         assertEquals("39 · 38 psi", car.pressures(2))
-        assertEquals(listOf("Charging · 1h 20m left", "Update ready"), car.notices())
+        assertEquals(listOf("Charging · 1h 20m left"), car.notices())
         // A low battery leads, unless the car is already charging.
         assertEquals("Low battery", car.copy(battery = 15, charging = Charging.DISCONNECTED).notices().first())
         assertEquals("Charging · 1h 20m left", car.copy(battery = 15).notices().first())
@@ -105,6 +105,12 @@ class ModelTest {
         assertEquals("17.5°", car.degrees(car.insideC))
         assertEquals("2.8 · 2.7 bar", car.pressures(0))
         assertEquals(listOf("Driver door", "Rear right door"), car.doorsOpen)
+        assertTrue(car.frontLeftDoorOpen)
+        assertTrue(car.rearRightDoorOpen)
+        assertEquals(false, car.frontRightDoorOpen)
+        assertEquals(false, car.rearLeftDoorOpen)
+        assertTrue(car.rearRightWindowOpen)
+        assertEquals(false, car.frontLeftWindowOpen)
         assertEquals(2, car.seats.size)
         assertEquals(listOf("2 doors open", "Trunk open", "Windows open", "Check tires"), car.notices().take(4))
     }
@@ -301,5 +307,126 @@ class ScheduleTest {
         assertTrue(Command.ChargeLimit(80).repeatable)
         assertEquals(false, Command.MediaToggle.repeatable)
         assertEquals(false, Command.Trunk.repeatable)
+    }
+
+    @Test fun checkReplyThrowsRefusedWithCarReason() {
+        val reply = com.tesla.generated.carserver.server.CarServer.Response.newBuilder()
+            .setActionStatus(
+                com.tesla.generated.carserver.server.CarServer.ActionStatus.newBuilder()
+                    .setResult(com.tesla.generated.carserver.server.CarServer.OperationStatus_E.OPERATIONSTATUS_ERROR)
+                    .setResultReason(
+                        com.tesla.generated.carserver.server.CarServer.ResultReason.newBuilder().setPlainText("already closed"),
+                    ),
+            ).build().toByteArray()
+        val e = org.junit.Assert.assertThrows(Refused::class.java) {
+            checkReply(com.tesla.generated.universalmessage.UniversalMessage.Domain.DOMAIN_INFOTAINMENT, reply)
+        }
+        assertEquals("already closed", e.reason)
+        assertEquals("The car refused: already closed", e.message)
+    }
+
+    @Test fun alreadySoMatchesIdempotentRefusalsOnly() {
+        assertTrue(Command.Port(open = false).alreadySo("already closed"))
+        assertTrue(Command.Port(open = false).alreadySo("ALREADY_CLOSED"))
+        assertEquals(false, Command.Port(open = false).alreadySo("cable connected"))
+        assertEquals(false, Command.Port(open = false).alreadySo("already open"))
+        assertTrue(Command.Port(open = true).alreadySo("already open"))
+        assertTrue(Command.ChargeLimit(80).alreadySo("already_set"))
+        assertTrue(Command.Charge(start = false).alreadySo("not_charging"))
+        assertEquals(false, Command.Charge(start = true).alreadySo("complete"))
+        assertTrue(Command.Windows(vent = false).alreadySo("already closed"))
+        assertTrue(Command.Climate(on = false).alreadySo("already_off"))
+        assertEquals(false, Command.Trunk.alreadySo("already closed"))
+    }
+}
+
+class CarVisualTest {
+    @Test fun lockedFoldsBothMirrorsAndUnlockedUnfoldsBoth() {
+        val locked = visibleCarLayers(CarVisualSpec(locked = true))
+        assertTrue("mirror_left_folded" in locked)
+        assertTrue("mirror_right_folded" in locked)
+        assertTrue("mirror_left_unfolded" !in locked)
+        assertTrue("mirror_right_unfolded" !in locked)
+
+        val unlocked = visibleCarLayers(CarVisualSpec(locked = false))
+        assertTrue("mirror_left_unfolded" in unlocked)
+        assertTrue("mirror_right_unfolded" in unlocked)
+        assertTrue("mirror_left_folded" !in unlocked)
+        assertTrue("mirror_right_folded" !in unlocked)
+    }
+
+    @Test fun openDoorsWindowsTrunksAndChargePortToggleMatchingLayers() {
+        val openAll = visibleCarLayers(
+            CarVisualSpec(
+                locked = false,
+                frontLeftDoorOpen = true,
+                frontLeftWindowOpen = true,
+                rearLeftDoorOpen = false,
+                rearLeftWindowOpen = true,
+                frunkOpen = true,
+                trunkOpen = true,
+                chargePortOpen = true,
+                charging = true,
+                climateOn = true,
+                sentryOn = true,
+                headlightsOn = true,
+            ),
+        )
+        assertTrue("door_fl_open" in openAll)
+        assertTrue("door_fl_open_win_open" in openAll)
+        assertTrue("mirror_left_unfolded" !in openAll) // mirror moves with the open front-left door
+        assertTrue("door_rl_closed" in openAll)
+        assertTrue("win_rl_open" in openAll)
+        assertTrue("frunk_open" in openAll)
+        assertTrue("trunk_open" in openAll)
+        assertTrue("charge_port_open" in openAll)
+        assertTrue("charging_cable" in openAll)
+        assertTrue("climate_on" in openAll)
+        assertTrue("sentry_on" in openAll)
+        assertTrue("headlights_on" in openAll)
+    }
+}
+
+class QuickControlsTest {
+    @Test fun parseFallsBackAndDeduplicatesToFourSlots() {
+        assertEquals(QuickControl.DEFAULT, QuickControl.parse(null))
+        assertEquals(QuickControl.DEFAULT, QuickControl.parse(""))
+        assertEquals(
+            listOf(QuickControl.FRUNK, QuickControl.SENTRY, QuickControl.LOCK, QuickControl.CLIMATE),
+            QuickControl.parse("FRUNK,UNKNOWN,SENTRY,FRUNK"),
+        )
+        assertEquals(
+            listOf(QuickControl.DEFROST, QuickControl.WINDOWS, QuickControl.FLASH, QuickControl.HONK),
+            QuickControl.parse(QuickControl.serialize(listOf(QuickControl.DEFROST, QuickControl.WINDOWS, QuickControl.FLASH, QuickControl.HONK))),
+        )
+    }
+
+    @Test fun replaceAndSwapNeverDuplicateSlots() {
+        val start = QuickControl.DEFAULT // LOCK, CLIMATE, PORT, TRUNK
+        assertEquals(
+            listOf(QuickControl.LOCK, QuickControl.CLIMATE, QuickControl.FRUNK, QuickControl.TRUNK),
+            QuickControl.replace(start, 2, QuickControl.FRUNK),
+        )
+        // Placing an already-active control into another slot swaps the two slots.
+        assertEquals(
+            listOf(QuickControl.PORT, QuickControl.CLIMATE, QuickControl.LOCK, QuickControl.TRUNK),
+            QuickControl.replace(start, 2, QuickControl.LOCK),
+        )
+        assertEquals(
+            listOf(QuickControl.TRUNK, QuickControl.CLIMATE, QuickControl.PORT, QuickControl.LOCK),
+            QuickControl.swap(start, 0, 3),
+        )
+    }
+
+    @Test fun quickControlsMapCommandsSafetyAndGuards() {
+        val lockedUnplugged = CarState("V", "Car", locked = true, charging = Charging.DISCONNECTED, frunkOpen = false)
+        assertEquals(Command.Unlock, QuickControl.LOCK.command(lockedUnplugged))
+        assertEquals(Command.Lock, QuickControl.LOCK.command(CarState("V", "Car", locked = null)))
+        assertEquals("Not plugged in", QuickControl.CHARGE.blocked(lockedUnplugged))
+        assertNull(QuickControl.CHARGE.blocked(lockedUnplugged.copy(charging = Charging.STOPPED)))
+        assertTrue(QuickControl.FRUNK.confirm() != null)
+        assertTrue(QuickControl.START.confirm() != null)
+        assertNull(QuickControl.TRUNK.confirm())
+        assertEquals("Frunk is already open", QuickControl.FRUNK.blocked(lockedUnplugged.copy(frunkOpen = true)))
     }
 }
