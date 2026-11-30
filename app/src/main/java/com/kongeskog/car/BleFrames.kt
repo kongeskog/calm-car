@@ -100,8 +100,8 @@ fun readBleAnswer(reply: ByteArray): BleAnswer {
 
 /*
  * Unlock on approach. None of this is in Tesla's published protocol: the messages are in passive.proto,
- * with where they come from, and how the answer has to be wrapped is not written down anywhere. So there
- * are several ways of answering here, to be tried against the car.
+ * with where they come from. The answer goes back like any command: inside the session, encrypted, in a
+ * routable message. That was found by trying it against a car.
  */
 
 /**
@@ -134,43 +134,15 @@ fun readStatus(frame: ByteArray): Vcsec.VehicleStatus? {
         ?.takeIf { it.hasVehicleStatus() }?.vehicleStatus
 }
 
-/** The ways of answering the car that are worth trying. [label] is for the page that chooses between them. */
-enum class Reply(val label: String) {
-    /** Like any command: inside the session, encrypted, in a routable message. */
-    SESSION("Session"),
-
-    /** The older wrapping, with the car's token passed back and the counter as the nonce. */
-    LEGACY("Legacy"),
-
-    /** The older wrapping, with the counter and the car's token together as the nonce. */
-    LEGACY_TOKEN("Legacy+token"),
-
-    /** Record what the car says and answer nothing. */
-    LISTEN("Listen only"),
-}
-
-/** What the phone says back: yes, to the level the car asked for and no further. */
-fun passiveAnswer(request: Passive.AuthenticationRequest): ByteArray = Passive.Unsigned.newBuilder()
-    .setAuthenticationResponse(Passive.AuthenticationResponse.newBuilder().setAuthenticationLevel(request.requestedLevel))
-    .build().toByteArray()
-
-/** [passiveAnswer] in the older wrapping. [seal] encrypts with the session key and returns ciphertext then tag. */
-fun legacyReply(
-    request: Passive.AuthenticationRequest, publicKey: ByteArray, counter: Int, withToken: Boolean,
-    seal: (nonce: ByteArray, plain: ByteArray) -> ByteArray,
-): ByteArray {
-    val plain = passiveAnswer(request)
-    val token = request.sessionInfo.token
-    val count = byteArrayOf((counter ushr 24).toByte(), (counter ushr 16).toByte(), (counter ushr 8).toByte(), counter.toByte())
-    val sealed = seal(if (withToken) count + token.toByteArray() else count, plain)
-    val signed = Passive.LegacySigned.newBuilder()
-        .setToken(token)
-        .setProtobufMessageAsBytes(ByteString.copyFrom(sealed, 0, plain.size))
-        .setSignatureType(3) // SIGNATURE_TYPE_AES_GCM_TOKEN
-        .setSignature(ByteString.copyFrom(sealed, plain.size, sealed.size - plain.size))
-        .setKeyId(ByteString.copyFrom(MessageDigest.getInstance("SHA-1").digest(publicKey), 0, 4))
-        .setCounter(counter)
-    return Passive.ToCar.newBuilder().setSignedMessage(signed).build().toByteArray()
+/**
+ * What the phone says back. Yes, to the level the car asked for and no further; or, with [still], no,
+ * because the phone has not moved, which is a refusal the car's own protocol provides for.
+ */
+fun passiveAnswer(request: Passive.AuthenticationRequest, still: Boolean = false): ByteArray {
+    val answer = Passive.AuthenticationResponse.newBuilder()
+    if (still) answer.setAuthenticationRejection(Passive.AuthenticationRejection_E.AUTHENTICATIONREJECTION_DEVICE_STATIONARY)
+    else answer.setAuthenticationLevel(request.requestedLevel)
+    return Passive.Unsigned.newBuilder().setAuthenticationResponse(answer).build().toByteArray()
 }
 
 fun ByteArray.hexString() = joinToString("") { "%02x".format(it) }

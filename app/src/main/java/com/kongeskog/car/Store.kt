@@ -59,7 +59,7 @@ object Store {
         statusBar = prefs.getBoolean("status_bar", false)
         unitChoices = Unit3(choice("unit_miles"), choice("unit_fahrenheit"), choice("unit_psi"))
         approach = prefs.getBoolean("approach", false)
-        approachReply = runCatching { Reply.valueOf(prefs.getString("approach_reply", "").orEmpty()) }.getOrDefault(Reply.SESSION)
+        approachMoved = prefs.getBoolean("approach_moved", false)
         pairedState = prefs.getBoolean("paired", false)
         hasCommandKey = !secrets[COMMAND_KEY].isNullOrBlank()
         ready = true
@@ -181,20 +181,13 @@ object Store {
         prefs.edit().putBoolean("approach", on).apply()
     }
 
-    /** How the car's request is answered. A choice only because the right way is not documented. */
-    var approachReply by mutableStateOf(Reply.SESSION)
+    /** Whether a locked car is refused when this phone has not been carried for a while, against a relayed signal. */
+    var approachMoved by mutableStateOf(false)
         private set
 
-    fun saveApproachReply(how: Reply) {
-        approachReply = how
-        prefs.edit().putString("approach_reply", how.name).apply()
-    }
-
-    @Synchronized
-    fun nextLegacyCounter(): Int {
-        val next = prefs.getInt("legacy_counter", 0) + 1
-        prefs.edit().putInt("legacy_counter", next).commit()
-        return next
+    fun saveApproachMoved(on: Boolean) {
+        approachMoved = on
+        prefs.edit().putBoolean("approach_moved", on).apply()
     }
 
     /** The units chosen in the app: miles, Fahrenheit, psi. Null where nothing has been chosen yet. */

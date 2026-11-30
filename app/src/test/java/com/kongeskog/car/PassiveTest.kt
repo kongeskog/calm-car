@@ -52,20 +52,9 @@ class PassiveTest {
         assertEquals("1a020801", passiveAnswer(readPassive(asked)!!).hexString())
     }
 
-    @Test fun theOlderWrappingCarriesTokenCounterAndTag() {
-        var nonceSeen = ByteArray(0)
-        val sent = legacyReply(readPassive(asked)!!, ByteArray(65) { 4 }, 7, withToken = true) { nonce, plain ->
-            nonceSeen = nonce
-            plain + ByteArray(16) { 9 }
-        }
-        val signed = Passive.ToCar.parseFrom(sent).signedMessage
-        assertEquals("00000007aabbccdd", nonceSeen.hexString())
-        assertEquals("aabbccdd", signed.token.toByteArray().hexString())
-        assertEquals("1a020801", signed.protobufMessageAsBytes.toByteArray().hexString())
-        assertEquals(16, signed.signature.size())
-        assertEquals(4, signed.keyId.size())
-        assertEquals(7, signed.counter)
-        assertEquals(3, signed.signatureType)
+    /** Field 3 of the response is the reason for saying no; 1 is "device stationary". No level is granted. */
+    @Test fun aStillPhoneRefuses() {
+        assertEquals("1a021801", passiveAnswer(readPassive(asked)!!, still = true).hexString())
     }
 
     /** Two messages the car really sent while the phone key was connected. */

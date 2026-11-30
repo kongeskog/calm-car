@@ -83,6 +83,30 @@ class PhoneKeyService : Service() {
         }
     }
 
+    /**
+     * When the phone was last picked up and carried, by the phone's own clock. The sensor is a low-power one
+     * in the sensor chip that fires once when walking or riding begins and has to be set again each time.
+     */
+    private var movedAt = android.os.SystemClock.elapsedRealtime()
+    private val motion = object : android.hardware.TriggerEventListener() {
+        override fun onTrigger(event: android.hardware.TriggerEvent?) {
+            movedAt = android.os.SystemClock.elapsedRealtime()
+            watchMotion()
+        }
+    }
+
+    private fun watchMotion() {
+        val sensors = getSystemService(android.hardware.SensorManager::class.java)
+        val sensor = sensors?.getDefaultSensor(android.hardware.Sensor.TYPE_SIGNIFICANT_MOTION)
+        // A phone with no such sensor can never be called still.
+        hasMotion = sensor != null && sensors.requestTriggerSensor(motion, sensor)
+    }
+
+    private var hasMotion = false
+
+    /** True when the phone has lain where it is for a while. */
+    private fun still() = hasMotion && android.os.SystemClock.elapsedRealtime() - movedAt > STILL_MS
+
     private fun startWatching() {
         watching?.cancel()
         watching = scope.launch { watch() }
@@ -93,6 +117,7 @@ class PhoneKeyService : Service() {
         running = true
         Store.init(this)
         show()
+        watchMotion()
         registerReceiver(bluetoothSwitch, android.content.IntentFilter(android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED))
         startWatching()
     }
@@ -112,6 +137,10 @@ class PhoneKeyService : Service() {
     override fun onDestroy() {
         running = false
         runCatching { unregisterReceiver(bluetoothSwitch) }
+        runCatching {
+            val sensors = getSystemService(android.hardware.SensorManager::class.java)
+            sensors.cancelTriggerSensor(motion, sensors.getDefaultSensor(android.hardware.Sensor.TYPE_SIGNIFICANT_MOTION))
+        }
         scope.cancel()
         super.onDestroy()
     }
@@ -144,7 +173,7 @@ class PhoneKeyService : Service() {
                 delay(if (canListen()) 1_000 else 60_000)
                 continue
             }
-            Bluetooth.attend(this, vin, car, { Store.approachReply }, { Repo.heard(vin, it) }) { Approach.note(this, it) }
+            Bluetooth.attend(this, vin, car, { Store.approachMoved && still() }, { Repo.heard(vin, it) }) { Approach.note(this, it) }
             // Straight back to listening: a pause here can stretch to minutes while the phone sleeps.
             delay(2_000)
             Approach.note(this, "waiting for the car")
@@ -191,6 +220,9 @@ class PhoneKeyService : Service() {
 
         /** A scan is restarted this often; Android quietly downgrades ones that run for longer. */
         private const val LISTEN_MS = 25 * 60_000L
+
+        /** How long after being carried the phone still counts as on the move. */
+        private const val STILL_MS = 5 * 60_000L
 
         @Volatile private var running = false
 

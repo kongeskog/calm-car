@@ -203,8 +203,27 @@ object Repo {
     /** When the car was last asked, whatever the age of what it answered. */
     private var readAt = 0L
 
+    /**
+     * Reads the car. With a Tesla account, a connection that is already open to the car is used instead of
+     * Tesla's servers: it is free, it is the car itself answering, and it never wakes anything. If that
+     * fails, Tesla is asked as usual.
+     */
+    private suspend fun state(): Reading {
+        val vin = vin()
+        if (!demo && !nearbyOnly && Store.bluetoothAdded && Bluetooth.connected(vin)) {
+            try {
+                return Nearby(Store.app).state(vin).also { Log.i("Car", "reading: over the open Bluetooth connection") }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.i("Car", "reading over Bluetooth failed, asking Tesla: ${e.message}")
+            }
+        }
+        return link.state(vin)
+    }
+
     private suspend fun read() {
-        val r = link.state(vin())
+        val r = state()
         if (!demo) {
             // What was and was not in the reading, never the values: enough to see why something shows as a dash.
             fun has(o: org.json.JSONObject?) = "vin=${o?.has("vin")} odometer=${o?.optJSONObject("vehicle_state")?.has("odometer")} blocks=${o?.keys()?.asSequence()?.filter { o.optJSONObject(it) != null }?.joinToString(",")}"

@@ -372,13 +372,6 @@ class Session(
         return plain
     }
 
-    /**
-     * Encrypts [plain] with the session's key the way the car's security system took messages before
-     * sessions moved to routable messages. Returns the ciphertext with the 16-byte tag after it.
-     */
-    fun sealLegacy(nonce: ByteArray, plain: ByteArray): ByteArray =
-        gcm(Cipher.ENCRYPT_MODE, checkNotNull(shared) { "no session" }, nonce, ByteArray(0), plain)
-
     private fun gcm(mode: Int, key: ByteArray, nonce: ByteArray, aad: ByteArray, input: ByteArray): ByteArray =
         Cipher.getInstance("AES/GCM/NoPadding").run {
             init(mode, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))

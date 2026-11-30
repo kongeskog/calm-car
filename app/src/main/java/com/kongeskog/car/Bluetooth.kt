@@ -286,6 +286,9 @@ object Bluetooth {
         BleLink(context, vin, QUICK_SCAN_MS).heard()?.let(::heard)
     }
 
+    /** Whether a connection to this car is open right now, as it is while the phone key is near it. */
+    fun connected(vin: String) = heldVin == vin && held?.alive == true
+
     /** How long a connection is kept after use, so a wake, a command and the reading after it share one. */
     private const val HOLD_MS = 20_000L
 
@@ -604,19 +607,23 @@ object Bluetooth {
 
     /**
      * Stays connected to the car and answers when it asks the phone key to prove it is there, which is what
-     * lets a pulled handle unlock the car. Returns when the connection has gone. Everything the car says
-     * unprompted is passed to [note], because this exchange is not documented and has to be learned from it.
+     * lets a pulled handle unlock the car. Returns when the connection has gone. What happens is passed to
+     * [note]. When [still] says the phone has not been carried lately, a locked car is refused: a phone lying
+     * on a table should not open a car, however its signal got there. An unlocked car is always answered, so
+     * sitting in it does not lock you out of driving.
      */
     suspend fun attend(
-        context: Context, vin: String, car: BluetoothDevice?, reply: () -> Reply,
+        context: Context, vin: String, car: BluetoothDevice?, still: () -> Boolean,
         onStatus: (Vcsec.VehicleStatus) -> Unit, note: (String) -> Unit,
     ) {
         val slot = Domain.DOMAIN_VEHICLE_SECURITY.number + SLOT
         fun session() = Session(key(), vin, Domain.DOMAIN_VEHICLE_SECURITY, ::nowSeconds, Store.session(vin, slot), direct = true)
+        var locked = true
         val link = try {
             near(context, vin, known = car) { link ->
                 // A check of the car's state proves the session works before anything depends on it.
                 val status = status(link, vin)
+                locked = status.vehicleLockState == Vcsec.VehicleLockState_E.VEHICLELOCKSTATE_LOCKED
                 onStatus(status)
                 note("connected, car ${if (status.asleep()) "asleep" else "awake"}, ${words(status.vehicleLockState.name.removePrefix("VEHICLELOCKSTATE_"))}")
                 pinned = true
@@ -636,6 +643,7 @@ object Bluetooth {
                     if (status == null) {
                         note("car said ${frame.hexString()}")
                     } else {
+                        locked = status.vehicleLockState == Vcsec.VehicleLockState_E.VEHICLELOCKSTATE_LOCKED
                         onStatus(status)
                         note("car is ${words(status.vehicleLockState.name.removePrefix("VEHICLELOCKSTATE_"))}")
                     }
@@ -643,38 +651,28 @@ object Bluetooth {
                 }
                 if (request.sessionInfo.token == answered) continue
                 answered = request.sessionInfo.token
-                val how = reply()
+                val refuse = locked && still()
                 note(
                     "asked for ${words(request.requestedLevel.name.removePrefix("AUTHENTICATION_LEVEL_"))}" +
                         " because ${request.reasonsForAuthList.joinToString { words(it.name.removePrefix("AUTHENTICATIONREASON_")) }.ifBlank { "nothing given" }}" +
-                        ", token ${request.sessionInfo.token.toByteArray().hexString()}, raw ${frame.hexString()}; answering: ${how.label}",
+                        if (refuse) "; refusing, the phone has not moved" else "; answering yes",
                 )
-                if (how == Reply.LISTEN) continue
                 try {
                     gate.withLock {
                         val session = session()
                         if (!session.ready) handshake(link, session)
-                        when (how) {
-                            Reply.SESSION -> {
-                                val out = session.authorize(passiveAnswer(request), LIFETIME)
-                                Store.saveSession(vin, slot, session.export())
-                                link.send(out.message.toByteArray())
-                                val back = answer(link, out, 2_000)
-                                note(
-                                    when {
-                                        back == null -> "no answer to the reply"
-                                        back.signedMessageStatus.signedMessageFault != MessageFault_E.MESSAGEFAULT_ERROR_NONE ->
-                                            "car rejected the reply: ${words(back.signedMessageStatus.signedMessageFault.name)}"
-                                        else -> "car answered ${runCatching { session.open(out, back).hexString() }.getOrElse { "something unreadable (${it.message})" }.ifEmpty { "ok (empty)" }}"
-                                    },
-                                )
-                            }
-                            else -> {
-                                val counter = Store.nextLegacyCounter()
-                                link.send(legacyReply(request, key().publicBytes, counter, how == Reply.LEGACY_TOKEN, session::sealLegacy))
-                                note("sent legacy reply, counter $counter")
-                            }
-                        }
+                        val out = session.authorize(passiveAnswer(request, refuse), LIFETIME)
+                        Store.saveSession(vin, slot, session.export())
+                        link.send(out.message.toByteArray())
+                        val back = answer(link, out, 2_000)
+                        note(
+                            when {
+                                back == null -> "no answer to the reply"
+                                back.signedMessageStatus.signedMessageFault != MessageFault_E.MESSAGEFAULT_ERROR_NONE ->
+                                    "car rejected the reply: ${words(back.signedMessageStatus.signedMessageFault.name)}"
+                                else -> "car took the reply"
+                            },
+                        )
                     }
                 } catch (e: Exception) {
                     note("reply failed: ${e.message ?: e.javaClass.simpleName}")

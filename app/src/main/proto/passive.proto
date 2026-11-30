@@ -63,18 +63,3 @@ message FromCar {
 message Unsigned {
     AuthenticationResponse authenticationResponse = 3;
 }
-
-// Stands in for VCSEC.SignedMessage as it was before sessions moved to RoutableMessage.
-message LegacySigned {
-    bytes token = 1;
-    bytes protobufMessageAsBytes = 2;
-    uint32 signatureType = 3;
-    bytes signature = 4;
-    bytes keyId = 5;
-    uint32 counter = 6;
-}
-
-// Stands in for VCSEC.ToVCSECMessage.
-message ToCar {
-    LegacySigned signedMessage = 1;
-}

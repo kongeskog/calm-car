@@ -409,13 +409,10 @@ fun BluetoothScreen(onBack: () -> Unit, onVin: () -> Unit) {
                 if (Store.approach && !always) LineRow("Also right after a restart") {
                     SmallButton("Allow") { askAlways.launch(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION) }
                 }
-                // For finding out how the car wants to be answered, which nobody has written down.
+                // Against a relayed signal: a phone that has lain still for five minutes does not open a locked car.
+                if (Store.approach) SettingRow("Not while phone lies still", Store.approachMoved) { Store.saveApproachMoved(it) }
+                // What the service has seen and done, for finding faults.
                 if (Store.statusBar && Store.approach) {
-                    LineRow("Answer the car with") {
-                        SmallButton(Store.approachReply.label) {
-                            Store.saveApproachReply(Reply.entries[(Store.approachReply.ordinal + 1) % Reply.entries.size])
-                        }
-                    }
                     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
                         Approach.recent.takeLast(12).reversed().forEach {
                             TextMMD(it, style = MaterialTheme.typography.bodySmall, maxLines = 4)
