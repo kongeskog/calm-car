@@ -258,6 +258,13 @@ sealed interface Command {
     data object InstallUpdate : Command
 }
 
+/**
+ * Whether sending [this] a second time does no harm, because it sets something to a value. Not the ones that
+ * flip or step whatever is there: those must never be sent again on a doubt.
+ */
+val Command.repeatable
+    get() = this != Command.MediaToggle && this != Command.MediaNext && this != Command.MediaPrevious && this != Command.Trunk
+
 /** What the car should look like once [c] has gone through, shown until the next real reading. */
 fun CarState.after(c: Command): CarState = when (c) {
     Command.Lock -> copy(locked = true)

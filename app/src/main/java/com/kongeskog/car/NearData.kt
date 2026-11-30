@@ -188,6 +188,14 @@ fun nearJson(vin: String, status: Vcsec.VehicleStatus?, data: Vehicle.VehicleDat
     return o
 }
 
+/** Where the car says it is, if it said. The time is the car's own, or now if it gave none. */
+fun positionOf(data: Vehicle.VehicleData): Position? {
+    if (!data.hasLocationState()) return null
+    val l = data.locationState
+    if (!l.hasLatitude() || !l.hasLongitude()) return null
+    return Position(l.latitude.plain(), l.longitude.plain(), l.gpsAsOf.takeIf { l.hasGpsAsOf() && it > 0 } ?: nowSeconds())
+}
+
 /** A VIN as typed, tidied: seventeen letters and digits, never I, O or Q. Null if it cannot be one. */
 fun tidyVin(typed: String): String? {
     val vin = typed.trim().uppercase().filter { !it.isWhitespace() && it != '-' }

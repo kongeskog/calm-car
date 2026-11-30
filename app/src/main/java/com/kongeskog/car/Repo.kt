@@ -358,6 +358,37 @@ object Repo {
         val json = nearJson(vin, status, null, earlier.first)
         Store.saveReading(json, earlier.second)
         if (car != null) car = shown(json).copy(position = null)
+        notePlace(vin)
+    }
+
+    private var placing: kotlinx.coroutines.Job? = null
+    private var placedAt = 0L
+
+    /**
+     * Asks the car where it is, over Bluetooth, a moment after it reports a lock or a door changing: that is
+     * when someone is arriving or leaving, so the answer is where the car is parked. It costs nothing and
+     * needs no Tesla account. A position from Tesla, when there is one, is kept in the same place; whichever
+     * is newer shows.
+     */
+    private fun notePlace(vin: String) {
+        placing?.cancel()
+        placing = scope.launch {
+            // Let the doors finish, and do not ask more than a couple of times a minute.
+            delay(3_000)
+            if (nowSeconds() - placedAt < 30) return@launch
+            try {
+                val at = Bluetooth.position(Store.app, vin) ?: return@launch
+                placedAt = nowSeconds()
+                if (position?.let { it.at > at.at } == true) return@launch
+                position = at
+                Store.savePosition(at)
+                Log.i("Car", "position: read over Bluetooth")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.i("Car", "position over Bluetooth failed: ${e.message}")
+            }
+        }
     }
 
     /** Puts a message in the status line. */
@@ -393,15 +424,36 @@ object Repo {
         // Bluetooth first where the car takes it: it is free, needs no signal and does not wake anything at
         // Tesla. Only a car that was never reached is then tried through Tesla, so nothing is ever sent twice.
         // Not when the car was just looked for and not heard: then the wait would be for nothing.
-        val triedNearby = !nearbyOnly && nearbyCan(command) && !Bluetooth.away
+        // What the car's security system handles (locks, trunks, starting) is tried whenever the car may be
+        // near. Everything else goes to its main computer, and only over a connection that is already open.
+        val security = command.encode().domain == Domain.DOMAIN_VEHICLE_SECURITY
+        val triedNearby = !nearbyOnly && !demo && Store.bluetoothAdded && Bluetooth.granted(Store.app) &&
+            if (security) !Bluetooth.away else Bluetooth.connected(vin)
         if (triedNearby) {
             busy = "Trying Bluetooth"
             try {
-                Bluetooth.send(Store.app, vin, command, quick = true)
+                try {
+                    Bluetooth.send(Store.app, vin, command, quick = true)
+                } catch (e: Asleep) {
+                    // Waking over Bluetooth costs nothing, unlike a wake through Tesla.
+                    busy = "Waking the car"
+                    if (!Bluetooth.wake(Store.app, vin)) throw CarError("The car did not wake")
+                    busy = "Sending to the car"
+                    Bluetooth.send(Store.app, vin, command, quick = true)
+                }
+                asleep = false
                 car = car?.after(command)
+                // The connection is open now, so the look afterwards is free too.
+                confirmLater()
                 return
             } catch (e: NotReached) {
                 Log.i("Car", "bluetooth first: ${e.message}")
+                busy = "Sending to the car"
+            } catch (e: CarError) {
+                // A command that only sets a value can safely go through Tesla as well. One that flips or
+                // steps what is there cannot, as the car may have acted on the first.
+                if (security || !command.repeatable) throw e
+                Log.i("Car", "bluetooth first failed, sending through Tesla: ${e.message}")
                 busy = "Sending to the car"
             }
         }

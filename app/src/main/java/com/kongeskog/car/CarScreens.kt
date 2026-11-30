@@ -196,7 +196,7 @@ fun LocationScreen(onBack: () -> Unit) = CarScreen("Location", onBack) { car, id
     val position = Repo.position
     when {
         // Tesla shares the position only if that was ticked when signing in. Bluetooth needs no such leave.
-        !Repo.demo && !Repo.nearbyOnly && !Store.locationAllowed ->
+        !Repo.demo && !Repo.nearbyOnly && !Store.locationAllowed && position == null ->
             Guide("", "Location is not shared", "Tesla only shares where the car is if you allow it when signing in. Sign in again and tick the location box.") {
                 WideButton("Sign in again", enabled = idle) { Login.start(context) }
             }

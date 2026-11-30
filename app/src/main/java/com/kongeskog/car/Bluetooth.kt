@@ -390,6 +390,12 @@ object Bluetooth {
         NearReading(status, all.build())
     }
 
+    /** Where the car is, asked of the car itself. Null if it is asleep, which it is left, or does not say. */
+    suspend fun position(context: Context, vin: String): Position? = near(context, vin) { link ->
+        if (status(link, vin).asleep()) return@near null
+        positionOf(data(link, vin) { setGetLocationState(CarServer.GetLocationState.getDefaultInstance()) })
+    }
+
     /** Wakes the car's main computer and waits for it. True once it is up. */
     suspend fun wake(context: Context, vin: String): Boolean = near(context, vin) { link ->
         if (!status(link, vin).asleep()) return@near true
