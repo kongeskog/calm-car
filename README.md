@@ -3,13 +3,21 @@
 
 # Calm Car
 
-A Tesla remote for the [Mudita Kompakt](https://mudita.com/), designed for its E Ink screen: black on white, no
-animation, nothing running in the background. It reads the car when you open it and does what you tap, and
-otherwise leaves both the phone and the car alone.
+A Tesla remote for the [Mudita Kompakt](https://mudita.com/), designed for its E Ink screen: black on white and no
+animation. It reads the car when you open it and does what you tap, and otherwise leaves both the phone and
+the car alone.
 
-Calm Car is an independent project. It is not made by, affiliated with or endorsed by Tesla or Mudita. It talks
-to Tesla's official [Fleet API](https://developer.tesla.com/docs/fleet-api) with a developer app that you
-create yourself, so nobody else sits between you and your car.
+It reaches the car in two ways, and either is enough on its own:
+
+- **Bluetooth**, straight from phone to car, the way a phone key does. No account, no internet and no cost,
+  but only from nearby. Set up on the phone, in the car, with a key card.
+- **A Tesla account**, through Tesla's official [Fleet API](https://developer.tesla.com/docs/fleet-api) with a
+  developer app that you create yourself. Works from anywhere. Set up once from a computer.
+
+With both, Bluetooth is used when the car is near and Tesla's servers when it is not.
+
+Calm Car is an independent project. It is not made by, affiliated with or endorsed by Tesla or Mudita. Nobody
+else sits between you and your car.
 
 <p>
   <img src="docs/screenshots/home.png" width="240" alt="Home: battery, range, quick actions">
@@ -26,7 +34,13 @@ create yourself, so nobody else sits between you and your car.
   <img src="docs/screenshots/car.png" width="240" alt="Car details">
 </p>
 
-The screenshots show the built-in demo car.
+<p>
+  <img src="docs/screenshots/welcome.png" width="240" alt="First launch: choose Bluetooth or a Tesla account">
+  <img src="docs/screenshots/bluetooth-setup.png" width="240" alt="Adding the phone as a key">
+  <img src="docs/screenshots/bluetooth.png" width="240" alt="Bluetooth: unlock on approach">
+</p>
+
+The screenshots show a made-up car, not a real one.
 
 ## What it does
 
@@ -42,12 +56,14 @@ The screenshots show the built-in demo car.
 - **Location:** where the car last said it was and how long ago, with Open in Maps. A maps app that takes
   `geo:` links opens on the spot. Mudita's Maps takes no links, so for it the coordinates are copied and Maps
   is opened to paste them into its search.
-- **More** (the gear): odometer, tire pressures, software version, installing a waiting update, the Tesla
-  account and signing out, switching between cars if the account has several, and what the month has cost.
+- **More** (the gear): odometer, tire pressures, software version, installing a waiting update, Bluetooth,
+  the Tesla account, units, switching between cars if the account has several, and what the month has cost.
+- **Units:** miles or kilometres, °F or °C, psi or bar. They start as set in the car when a Tesla account
+  says so, otherwise as usual for the phone's region, and can be changed under the gear.
 - **Charge notifications**, if you turn them on: one notification when the car has finished charging, or
   stopped short.
-- **Bluetooth, experimental:** lock, unlock, the trunks and starting, straight from phone to car with no
-  signal and no Tesla server. See below.
+- **Unlock on approach**, if you turn it on: with the phone in your pocket, the car unlocks when you pull the
+  handle and locks when you walk away, as with Tesla's own phone key. See [Bluetooth](#bluetooth).
 
 How it behaves:
 
@@ -59,25 +75,42 @@ How it behaves:
 - **Steppers send once.** Tapping plus five times sends one command, a moment after the last tap.
 - **A vibration when the car responds.** One short buzz when the car has done what was asked, two when it
   has not, so you can tap and look away. It can be turned off under the gear (Vibrate when car responds).
-- **A sleeping car stays asleep.** The app then shows Tesla's last saved reading with its age, keeping the
-  odometer and tire pressures from the last live one. `Wake` in the status line wakes it; sending a command
-  wakes it too.
+- **A sleeping car stays asleep** when the app is merely opened. It then shows the last reading, keeping the
+  odometer and tire pressures from the last live one. Tapping the refresh arrow wakes the car, and so does
+  sending a command.
+- **Nothing on screen that you did not ask for.** A line appears at the foot of the page only when something
+  has gone wrong. Progress and the age of the reading can be shown there too (the gear, then Status bar).
 - **A spending brake.** Tesla bills by request; the app keeps count and stops short of the monthly credit.
 
-Reading, waking, location and sign-in were developed against one 2021 Model 3. Every command's encoding is
-checked byte for byte against Tesla's format, but not every command has been sent to a real car, and other
-models may report things this app does not expect. Use it with that in mind.
+Everything was developed against one 2021 Model 3. Through a Tesla account, reading, waking, location and
+sign-in are proven on it. Over Bluetooth, adding the phone as a key, locking and unlocking, and unlock on
+approach are proven on it; reading the car and the other commands over Bluetooth follow Tesla's protocol but
+have not all been sent to a real car. Every command's encoding is checked byte for byte against Tesla's
+format. Other models may report things this app does not expect. Use it with that in mind.
 
 ## Install
 
 Download the APK from the [latest release](../../releases/latest) and install it with
-`adb install Calm-Car-1.0.0.apk`. It contains no keys or credentials of any kind.
+`adb install Calm-Car-<version>.apk`. It contains no keys or credentials of any kind.
 
-On the phone it appears simply as **Car**. Opened as it comes, it shows a demo car so you can look around. To use it with your own car, set it up with
-Tesla once, as below. That part needs a computer with `adb`, `python3` and `openssl`, and this repository
-checked out.
+On the phone it appears simply as **Car**. The first time, it asks how you want to reach the car: Bluetooth
+or a Tesla account. You can add the other one later under the gear.
+
+## Set up with Bluetooth
+
+Everything happens on the phone, in the car. You need one of the car's key cards.
+
+1. **Which car.** Enter the car's VIN. It is on the car's screen under Controls, then Software. (With a Tesla
+   account set up, the app already knows the car and skips this.)
+2. **Allow Bluetooth.** Android asks for location as well; see [Bluetooth](#bluetooth) for why.
+3. **Add this phone as a key.** Sitting in the car: tap Send request, tap the key card on the console behind
+   the cup holders, then tap Check.
+
+The phone is added as a driver's key. It shows in the car under Locks, where it can be removed.
 
 ## Set up with Tesla
+
+This part needs a computer with `adb`, `python3` and `openssl`, and this repository checked out.
 
 Tesla lets owners use Fleet API with their own cars through a developer app of their own. There are four
 things to get in place: a developer app (a client ID and secret), a key pair for commands, a sign-in, and the
@@ -188,22 +221,41 @@ it goes off, the app reads Tesla's saved copy of the car, which is free and neve
 you or sets one more alarm. It gives up after a day's worth of looks, and a phone restart forgets the alarm
 until the app is next opened on a charging car. Nothing done in the background is ever billed.
 
-## Bluetooth (experimental)
+## Bluetooth
 
-The gear, then Use with no signal. This talks to the car directly, the way a phone key does, so it works in a garage
-with no signal and costs nothing. It follows Tesla's published protocol, and everything that can be checked
-without a car is checked against Tesla's own worked example, but **the radio side has not been proven on a
-car**. Expect rough edges.
+The gear, then Bluetooth. The phone talks to the car directly, the way a phone key does, so it works in a
+garage with no signal and costs nothing.
 
 - It uses a key of its own, made on the phone and never leaving it, separate from the one used through Tesla.
-- **Adding it takes a key card.** Sit in the car, tap Offer, tap a key card on the console, then tap Check. The key is added as a driver's key and shows in the car under Locks, where it can be removed.
-- Then the page has Lock, Unlock, Trunk, Frunk and Start. With no signal, the lock and trunk buttons elsewhere
-  in the app fall back to Bluetooth on their own.
-- It only reaches a car a few metres away, only does what the car's security system handles (no climate or
-  charging), and does not unlock as you walk up: nothing scans or connects unless you tap.
-- Android asks for the location permission along with Bluetooth. The car announces itself as a beacon, and
-  Android only shows beacons to apps allowed to use scans for location. The app never reads where the phone
-  is, and the phone's Location switch has to be on for the scan to see anything.
+  The app calls them the phone key and the internet key.
+- **With Bluetooth alone**, the app reads the car and sends every command over Bluetooth. Out of range it
+  shows the last reading. The car does not give its name, software version or display units over Bluetooth,
+  so the car is called "Car" and the units are the ones chosen in the app.
+- **With a Tesla account as well**, locking, unlocking, the trunks and starting go over Bluetooth when the
+  car is near, and through Tesla when it is not. The app listens briefly for the car each time it is opened,
+  so a command does not wait on Bluetooth when the car is far away. Nothing is ever sent twice: Tesla is
+  only tried when Bluetooth never reached the car.
+- **Android asks for the location permission** along with Bluetooth. The car announces itself as a beacon,
+  and Android only shows beacons to apps allowed to use scans for location. The app never reads where the
+  phone is. The phone's Location switch has to be on for the car to be found.
+
+### Unlock on approach
+
+Off unless you turn it on (the gear, Bluetooth, Unlock on approach). With it on, the phone listens for the
+car in the background and connects when it is near. When you pull a handle the car asks the phone to prove
+it is there, the phone answers, and the car unlocks. The car locks itself when the phone goes away.
+
+- **It is not part of Tesla's published protocol.** The messages are in `app/src/main/proto/passive.proto`,
+  with where they come from. It works on the car it was developed against; Tesla could change it.
+- **It runs a background service** for as long as the setting is on, with a silent notification. The Kompakt
+  stops apps that have none a few minutes after the screen goes off.
+- **It listens, it does not poll.** The phone's Bluetooth chip listens in low-power mode for the car's own
+  announcement; the app sleeps until it is heard.
+- **After a restart** it works again once the app has been opened, or straight away if you allow location
+  all the time (a row on the same page), which Android requires of a service started at boot.
+- **It has the same weakness as Tesla's phone key:** a relay between phone and car can fool it, which Tesla
+  calls a known limitation. The phone also answers the car's requests to drive, as Tesla's does. Turn on PIN
+  to Drive in the car if that matters to you.
 
 ## Cost and battery
 
@@ -221,12 +273,15 @@ credit runs out.
 - At $9 the app stops live readings and waking the car just to look at it, and shows Tesla's free saved
   reading. The last dollar is kept for commands and the wakes they need, so looking at the car can never use
   up the means to lock it. At $10 commands stop too.
+- If the phone is also a Bluetooth key, "Bluetooth only from $9" on the same page leaves Tesla alone
+  altogether from that point until the month turns.
+- Bluetooth costs nothing, and with Bluetooth alone there is no bill at all.
 - The estimate counts this phone's requests only, by calendar month, at the prices above. Check them against
   [Tesla's own](https://developer.tesla.com/docs/fleet-api/billing-and-limits).
-- Nothing polls, on the phone or against the car, and nothing runs in the background unless you turn on
-  charge notifications, which set a single alarm. The app has no service. Beyond internet access it asks for
-  Bluetooth and location only if you open the experimental Bluetooth page. A sleeping car is left asleep,
-  which is also what keeps its own battery from draining.
+- Nothing polls, on the phone or against the car. Nothing runs in the background unless you turn on charge
+  notifications, which set a single alarm, or unlock on approach, which runs a service that listens for the
+  car. Beyond internet access the app asks for Bluetooth and location only when you set up Bluetooth. A
+  sleeping car is left asleep, which is also what keeps its own battery from draining.
 
 ## Tesla's best practices
 
@@ -253,8 +308,9 @@ gradle testReleaseUnitTest        # protocol test vectors, command encodings, pa
 It needs JDK 17 and the Android SDK (platform 35, build-tools 34.0.0). Without a `keystore.properties` (see
 `keystore.properties.example`) the build is signed with the debug key.
 
-`adb shell am start -n com.kongeskog.car/.MainActivity --ez demo true` shows the demo car for one launch on a
-phone that is set up with a real one, without touching anything stored.
+`adb shell am start -n com.kongeskog.car/.MainActivity --ez demo true` shows a made-up car for one launch,
+without touching anything stored. It is for screenshots and for trying the screens; the app never shows it
+otherwise.
 
 ## Keeping up with Tesla
 
@@ -265,14 +321,18 @@ phone that is set up with a real one, without touching anything stored.
   [teslamotors/vehicle-command](https://github.com/teslamotors/vehicle-command). `ProtocolTest` runs that
   document's test vectors.
 - **`Fleet.kt`** holds every Fleet API URL, and `parseState` in `Model.kt` every JSON field name.
-- **`CarLink`** in `Model.kt` is the seam: another way of reaching the car is another implementation of it.
+- **`CarLink`** in `Model.kt` is the seam: Tesla's servers (`Fleet.kt`) and Bluetooth (`Nearby` in
+  `NearData.kt`) are two implementations of it. A Bluetooth reading is rewritten into the shape of Tesla's
+  JSON, so `parseState` serves both.
+- **`passive.proto`** holds the messages for unlock on approach, which Tesla does not publish. It is kept
+  apart so that `tools/update-protos.sh` never overwrites it.
 
 ## Not done
 
 - One car at a time. An account with several can switch between them.
 - No charging or preconditioning schedules, valet mode, speed limit, PIN to drive or nearby chargers.
 - No boombox: Tesla's command protocol has no message for it. No HomeLink.
-- No walk-up unlock, and no notifications other than for charging.
+- No notifications other than for charging, and those need a Tesla account.
 
 ## License
 
