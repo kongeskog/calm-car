@@ -98,16 +98,16 @@ fun HomeScreen(open: (Page) -> Unit) {
                 HorizontalDividerMMD(thickness = 1.dp)
                 QuickActions(car)
                 HorizontalDividerMMD(thickness = 1.dp)
+                LineRow("Controls", bold = true, icon = Icons.Outlined.DirectionsCar, onClick = { open(Page.CONTROLS) })
                 LineRow("Climate", bold = true, icon = Icons.Outlined.Thermostat, onClick = { open(Page.CLIMATE) }) {
                     Value(if (car.climateOn == true) "On · ${car.degrees(car.setC)}" else "${car.degrees(car.insideC)} inside")
-                }
-                LineRow("Controls", bold = true, icon = Icons.Outlined.DirectionsCar, onClick = { open(Page.CONTROLS) })
-                LineRow("Schedule", bold = true, icon = Icons.Outlined.Timer, onClick = { open(Page.SCHEDULES) }) {
-                    Value(Timed.entries.mapNotNull { Store.schedule(it)?.takeIf { s -> s.enabled } }.minByOrNull { it.minutes }?.let { car.timeOfDay(it.minutes) }.orEmpty())
                 }
                 LineRow("Location", bold = true, icon = Icons.Outlined.Place, onClick = { open(Page.LOCATION) }) {
                     // How far away when the phone knows where it is itself; failing that the place, or how old.
                     Value(Repo.position?.let { p -> Whereabouts.to(p)?.let { car.away(it.first) } ?: p.name ?: ago(p.at) }.orEmpty())
+                }
+                LineRow("Schedule", bold = true, icon = Icons.Outlined.Timer, onClick = { open(Page.SCHEDULES) }) {
+                    Value(Timed.entries.mapNotNull { Store.schedule(it)?.takeIf { s -> s.enabled } }.minByOrNull { it.minutes }?.let { car.timeOfDay(it.minutes) }.orEmpty())
                 }
                 Spacer(Modifier.weight(1f))
                 StatusLine()

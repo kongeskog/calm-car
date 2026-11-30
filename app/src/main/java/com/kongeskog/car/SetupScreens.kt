@@ -141,7 +141,7 @@ fun BluetoothScreen(onBack: () -> Unit, onVin: () -> Unit) {
                     PhoneKeyService.sync(context)
                 }
                 // Android only lets a service that came up at boot find the car if location is allowed all the time.
-                if (Store.approach && !always) LineRow("Also right after a restart") {
+                if (Store.approach && !always) LineRow("Keep working after phone restarts") {
                     SmallButton("Allow") { askAlways.launch(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION) }
                 }
                 // Against a relayed signal: a phone that has lain still for five minutes does not open a locked car.
