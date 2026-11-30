@@ -20,14 +20,22 @@ object Whereabouts {
     var here by mutableStateOf<Location?>(null)
         private set
 
-    /** A fix older than this says nothing useful about how far the car is now. */
+    /** Up to this old, a fix is taken as where the phone is. */
     private const val FRESH_MS = 10 * 60_000L
+
+    /**
+     * Up to this old, a fix is still used, and the distance is called approximate. The Kompakt finds its place
+     * by satellite alone, which does not work indoors, so the last fix is often from the walk to the door.
+     */
+    private const val USABLE_MS = 24 * 60 * 60_000L
+
+    private fun age(l: Location) = (android.os.SystemClock.elapsedRealtimeNanos() - l.elapsedRealtimeNanos) / 1_000_000
 
     private fun allowed(context: Context) =
         context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     private fun take(found: Location?) {
-        if (found != null && (here?.let { found.time >= it.time } != false)) here = found
+        if (found != null && (here?.let { found.elapsedRealtimeNanos >= it.elapsedRealtimeNanos } != false)) here = found
     }
 
     @SuppressLint("MissingPermission")
@@ -42,12 +50,15 @@ object Whereabouts {
         }
     }
 
-    /** Metres from the phone to [p] and the compass bearing towards it, or null without a recent fix. */
+    /** True when the phone's own position is old enough that a distance from it is only roughly right. */
+    val rough get() = here?.let { age(it) > FRESH_MS } == true
+
+    /** Metres from the phone to [p] and the compass bearing towards it, or null without a usable fix. */
     fun to(p: Position): Pair<Float, Float>? {
         // Never for the made-up car: its place is a public landmark, so a distance from it, in a screenshot,
         // would say roughly where this phone is.
         if (Repo.demo) return null
-        val from = here?.takeIf { System.currentTimeMillis() - it.time < FRESH_MS } ?: return null
+        val from = here?.takeIf { age(it) < USABLE_MS } ?: return null
         val out = FloatArray(2)
         Location.distanceBetween(from.latitude, from.longitude, p.latitude, p.longitude, out)
         return out[0] to out[1]
@@ -55,7 +66,7 @@ object Whereabouts {
 }
 
 /** "85 ft away" or "1.2 mi away", in the units in force. Short distances are rounded: a fix is not that exact. */
-fun CarState.away(metres: Float): String = if (miles) {
+fun CarState.away(metres: Float): String = (if (Whereabouts.rough) "about " else "") + if (miles) {
     val feet = metres * 3.28084f
     if (feet < 1000) "${(feet / 5).roundToInt() * 5} ft away" else "%.1f mi away".format(metres / 1609.344f)
 } else {
