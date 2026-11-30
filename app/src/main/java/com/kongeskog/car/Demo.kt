@@ -9,7 +9,9 @@ import org.json.JSONObject
  */
 class Demo : CarLink {
     private var awake = false
-    private val car = JSONObject(SAMPLE)
+    private val car = JSONObject(SAMPLE).apply {
+        getJSONObject("drive_state").put("gps_as_of", nowSeconds() - 3 * 3600)
+    }
 
     private fun block(name: String) = car.getJSONObject(name)
 
@@ -23,6 +25,7 @@ class Demo : CarLink {
     override suspend fun wake(vin: String): Boolean {
         delay(2000)
         awake = true
+        block("drive_state").put("gps_as_of", nowSeconds())
         return true
     }
 
