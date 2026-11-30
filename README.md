@@ -36,8 +36,13 @@ else sits between you and your car.
 </p>
 <p>
   <img src="docs/screenshots/schedule-warm.png" width="240" alt="Schedule: warm the car at a set time">
+  <img src="docs/screenshots/settings.png" width="240" alt="More settings">
+  <img src="docs/screenshots/units.png" width="240" alt="Units: distance, battery, temperature, tire pressure">
+</p>
+<p>
   <img src="docs/screenshots/welcome.png" width="240" alt="First launch: choose Bluetooth or a Tesla account">
   <img src="docs/screenshots/bluetooth.png" width="240" alt="Bluetooth: unlock on approach">
+  <img src="docs/screenshots/bluetooth-setup.png" width="240" alt="Bluetooth phone key setup">
 </p>
 
 The screenshots show a made-up car, not a real one.
