@@ -193,7 +193,10 @@ fun positionOf(data: Vehicle.VehicleData): Position? {
     if (!data.hasLocationState()) return null
     val l = data.locationState
     if (!l.hasLatitude() || !l.hasLongitude()) return null
-    return Position(l.latitude.plain(), l.longitude.plain(), l.gpsAsOf.takeIf { l.hasGpsAsOf() && it > 0 } ?: nowSeconds())
+    return Position(
+        l.latitude.plain(), l.longitude.plain(), l.gpsAsOf.takeIf { l.hasGpsAsOf() && it > 0 } ?: nowSeconds(),
+        l.locationName.takeIf { l.hasLocationName() && it.isNotBlank() },
+    )
 }
 
 /** A VIN as typed, tidied: seventeen letters and digits, never I, O or Q. Null if it cannot be one. */

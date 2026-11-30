@@ -263,10 +263,7 @@ object Repo {
         }
         if (r.asleep && !demo) carryOver(r.data, Store.reading()?.first)
         val read = shown(r.data)
-        read.position?.let {
-            position = it
-            if (!demo) Store.savePosition(it)
-        }
+        read.position?.let { place(it) }
         if (!demo) {
             Store.saveReading(r.data, r.at)
             ChargeWatch.follow(Store.app, read)
@@ -361,6 +358,32 @@ object Repo {
         notePlace(vin)
     }
 
+    /**
+     * Takes a new position. If nothing says what the place is called, and the car has not moved, the name
+     * found before is kept; otherwise the phone's own address lookup is asked, where the phone has one.
+     */
+    private fun place(found: Position) {
+        val before = position
+        val same = before != null && Math.abs(before.latitude - found.latitude) < 0.0003 && Math.abs(before.longitude - found.longitude) < 0.0003
+        val named = if (found.name == null && same) found.copy(name = before?.name) else found
+        position = named
+        if (!demo) Store.savePosition(named)
+        if (named.name != null || demo || !android.location.Geocoder.isPresent()) return
+        scope.launch {
+            val name = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                runCatching {
+                    @Suppress("DEPRECATION")
+                    android.location.Geocoder(Store.app).getFromLocation(named.latitude, named.longitude, 1)?.firstOrNull()
+                        ?.let { a -> listOfNotNull(a.featureName?.takeIf { it != a.subThoroughfare }, a.thoroughfare, a.locality).distinct().take(2).joinToString(", ") }
+                }.getOrNull()
+            }
+            if (!name.isNullOrBlank() && position == named) {
+                position = named.copy(name = name)
+                Store.savePosition(named.copy(name = name))
+            }
+        }
+    }
+
     private var placing: kotlinx.coroutines.Job? = null
     private var placedAt = 0L
 
@@ -380,8 +403,7 @@ object Repo {
                 val at = Bluetooth.position(Store.app, vin) ?: return@launch
                 placedAt = nowSeconds()
                 if (position?.let { it.at > at.at } == true) return@launch
-                position = at
-                Store.savePosition(at)
+                place(at)
                 Log.i("Car", "position: read over Bluetooth")
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e

@@ -40,6 +40,8 @@ class MainActivity : ComponentActivity() {
         // The car is read when the app comes to the front and when asked, never on a timer.
         Repo.resume()
         Repo.onScreen(true)
+        // For "85 ft away": asked once each time the app comes to the front, and kept on the phone.
+        Whereabouts.look(this)
         PhoneKeyService.sync(this)
     }
 

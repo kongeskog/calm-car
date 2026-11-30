@@ -136,13 +136,13 @@ object Store {
 
     /** The last place the car reported, kept apart from the reading because Tesla's saved copy has none. */
     fun position(): Position? = try {
-        secret(POSITION).takeIf { it.isNotBlank() }?.let { JSONObject(it) }?.let { Position(it.getDouble("lat"), it.getDouble("lon"), it.getLong("at")) }
+        secret(POSITION).takeIf { it.isNotBlank() }?.let { JSONObject(it) }?.let { Position(it.getDouble("lat"), it.getDouble("lon"), it.getLong("at"), it.optString("name").takeIf { n -> n.isNotBlank() }) }
     } catch (e: Exception) {
         null
     }
 
     fun savePosition(p: Position) {
-        prefs.edit().seal(POSITION, JSONObject().put("lat", p.latitude).put("lon", p.longitude).put("at", p.at).toString()).apply()
+        prefs.edit().seal(POSITION, JSONObject().put("lat", p.latitude).put("lon", p.longitude).put("at", p.at).put("name", p.name.orEmpty()).toString()).apply()
     }
 
     /** This phone's own key for talking to the car over Bluetooth, made here and never leaving the phone. */

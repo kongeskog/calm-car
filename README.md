@@ -44,8 +44,9 @@ The screenshots show a made-up car, not a real one.
 
 ## What it does
 
-- **Home:** battery, range and a charge bar with the limit marked (tap it for Charging); one line for
-  anything out of the ordinary (a door, trunk or window open, charging, sentry, an update); and four one-tap
+- **Home:** battery, range and a charge bar with the limit marked (tap it for Charging); one line for how
+  the car is (parked, charging, a door, trunk or window open, sentry, an update, and "Last seen 1h ago" once
+  the reading is old); and four one-tap
   icon buttons for lock, climate, charge port and trunk. The icon is the state: the lock is drawn open when
   the car is unlocked, and a heavier border marks what is on or open.
 - **Climate:** inside and outside temperature, on and off, set temperature, defrost, seat and steering wheel
@@ -53,7 +54,9 @@ The screenshots show a made-up car, not a real one.
 - **Charging:** status, start and stop, power and energy added, charge limit, charging current, charge port.
 - **Controls:** trunk, frunk, windows, sentry, flash lights, honk, remote start, and media (play or pause,
   previous, next, volume).
-- **Location:** where the car last said it was and how long ago, with Open in Maps. A maps app that takes
+- **Schedule:** warm the car, or start charging, at a set time on weekdays or every day.
+- **Location:** where the car last said it was, how far away that is and in which direction, and how long
+  ago, with Open in Maps. A maps app that takes
   `geo:` links opens on the spot. Mudita's Maps takes no links, so for it the coordinates are copied and Maps
   is opened to paste them into its search.
 - **More** (the gear): odometer, tire pressures, software version, installing a waiting update, Bluetooth,
@@ -233,11 +236,19 @@ garage with no signal and costs nothing.
   so the car is called "Car" and the units are the ones chosen in the app.
 - **With a Tesla account as well**, locking, unlocking, the trunks and starting go over Bluetooth when the
   car is near, and through Tesla when it is not. The app listens briefly for the car each time it is opened,
-  so a command does not wait on Bluetooth when the car is far away. Nothing is ever sent twice: Tesla is
-  only tried when Bluetooth never reached the car.
+  so a command does not wait on Bluetooth when the car is far away. While a connection to the car is open,
+  everything else goes over it too: climate, charging and the rest, and the readings. If Bluetooth fails,
+  a command that only sets a value is sent through Tesla instead; one that flips or steps something (the
+  trunk, play and pause, next track) never is, so it cannot happen twice.
+- **While the app is on screen and connected**, it looks at the car every ten seconds, so what is changed in
+  the car shows in the app. Locks and doors show at once: the car announces those itself.
+- **Where the car is parked** is asked of the car over Bluetooth whenever a lock or door changes, so the
+  Location page works with no Tesla account.
 - **Android asks for the location permission** along with Bluetooth. The car announces itself as a beacon,
-  and Android only shows beacons to apps allowed to use scans for location. The app never reads where the
-  phone is. The phone's Location switch has to be on for the car to be found.
+  and Android only shows beacons to apps allowed to use scans for location. The phone's own position is
+  used for one thing, on the phone: saying how far away the car is. It is asked once when the app is opened,
+  never in the background, and is sent nowhere. The phone's Location switch has to be on for the car to be
+  found.
 
 ### Unlock on approach
 
@@ -330,7 +341,8 @@ otherwise.
 ## Not done
 
 - One car at a time. An account with several can switch between them.
-- No charging or preconditioning schedules, valet mode, speed limit, PIN to drive or nearby chargers.
+- One warming and one charging schedule, set from the phone; schedules made in the car are not shown.
+- No valet mode, speed limit, PIN to drive or nearby chargers.
 - No boombox: Tesla's command protocol has no message for it. No HomeLink.
 - No notifications other than for charging, and those need a Tesla account.
 

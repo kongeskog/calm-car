@@ -99,7 +99,7 @@ fun BluetoothScreen(onBack: () -> Unit, onVin: () -> Unit) {
             }
             !allowed -> Guide(
                 step(2), "Allow Bluetooth",
-                "Android also asks for location, because seeing nearby Bluetooth devices can reveal where you are. Car never reads this phone's position.",
+                "Android also asks for location, because seeing nearby Bluetooth devices can reveal where you are. Car uses this phone's position only to show how far away the car is, and it never leaves the phone.",
             ) {
                 WideButton("Allow", enabled = idle) { ask.launch(Bluetooth.PERMISSIONS) }
             }

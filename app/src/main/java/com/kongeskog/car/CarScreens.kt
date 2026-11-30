@@ -202,8 +202,11 @@ fun LocationScreen(onBack: () -> Unit) = CarScreen("Location", onBack) { car, id
             }
         position == null -> LineRow("No position yet") { SmallButton("Update", idle) { Repo.refresh(wake = Repo.asleep) } }
         else -> {
-            LineRow("Seen ${ago(position.at)}", bold = true) { SmallButton("Update", idle) { Repo.refresh(wake = Repo.asleep) } }
-            LineRow("%.5f, %.5f".format(position.latitude, position.longitude))
+            val away = Whereabouts.to(position)
+            LineRow(position.name ?: "%.5f, %.5f".format(position.latitude, position.longitude), bold = true)
+            if (away != null) LineRow(car.away(away.first)) { Value(if (away.first > 15) "to the ${compass(away.second)}" else "") }
+            LineRow("Seen ${ago(position.at)}") { SmallButton("Update", idle) { Repo.refresh(wake = Repo.asleep) } }
+            if (position.name != null) LineRow("%.5f, %.5f".format(position.latitude, position.longitude))
             Column(Modifier.padding(16.dp)) {
                 WideButton("Open in Maps") { openInMaps(context, position, car.name)?.let(Repo::report) }
             }

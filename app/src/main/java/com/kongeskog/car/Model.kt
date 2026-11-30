@@ -29,7 +29,7 @@ enum class Seat(val field: String, val rear: Boolean) {
 }
 
 /** Where the car was, and when it knew that, in epoch seconds. */
-data class Position(val latitude: Double, val longitude: Double, val at: Long)
+data class Position(val latitude: Double, val longitude: Double, val at: Long, /** What the place is called, when something says. */ val name: String? = null)
 
 /**
  * What the screens show. Distances are in miles, temperatures in Celsius and pressures in bar, as Tesla
@@ -91,6 +91,8 @@ data class CarState(
     val tireWarning: Boolean = false,
     /** Only in a live reading, and only if the sign-in allows location. */
     val position: Position? = null,
+    /** True when the car is in gear; null when the reading does not say. */
+    val driving: Boolean? = null,
     val rightHandDrive: Boolean = false,
     val miles: Boolean = true,
     val fahrenheit: Boolean = true,
@@ -196,6 +198,7 @@ fun parseState(o: JSONObject): CarState {
         position = drive.num("latitude")?.let { lat ->
             drive.num("longitude")?.let { lon -> Position(lat, lon, drive.optLong("gps_as_of").takeIf { it > 0 } ?: nowSeconds()) }
         },
+        driving = drive.text("shift_state")?.let { it != "P" },
         rightHandDrive = rightHand,
         miles = gui.text("gui_distance_units")?.startsWith("km") != true,
         fahrenheit = gui.text("gui_temperature_units") != "C",

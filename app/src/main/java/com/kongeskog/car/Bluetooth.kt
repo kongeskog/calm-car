@@ -48,7 +48,7 @@ class NearReading(val status: Vcsec.VehicleStatus, val data: Vehicle.VehicleData
 object Bluetooth {
     /**
      * Location is in the list because Android only shows an app the car's Bluetooth announcement, which has
-     * the form of a beacon, if the app may use scans for location. The app never reads the phone's position.
+     * the form of a beacon, if the app may use scans for location. The phone's own position is only used on the phone, to say how far away the car is.
      */
     val PERMISSIONS = arrayOf(
         Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.ACCESS_FINE_LOCATION,

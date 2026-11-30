@@ -106,7 +106,8 @@ fun HomeScreen(open: (Page) -> Unit) {
                     Value(Timed.entries.mapNotNull { Store.schedule(it)?.takeIf { s -> s.enabled } }.minByOrNull { it.minutes }?.let { car.timeOfDay(it.minutes) }.orEmpty())
                 }
                 LineRow("Location", bold = true, icon = Icons.Outlined.Place, onClick = { open(Page.LOCATION) }) {
-                    Value(Repo.position?.let { ago(it.at) }.orEmpty())
+                    // How far away when the phone knows where it is itself; failing that the place, or how old.
+                    Value(Repo.position?.let { p -> Whereabouts.to(p)?.let { car.away(it.first) } ?: p.name ?: ago(p.at) }.orEmpty())
                 }
                 Spacer(Modifier.weight(1f))
                 StatusLine()
@@ -155,17 +156,24 @@ private fun Hero(car: CarState, onClick: () -> Unit) {
             TextMMD(
                 car.range(), Modifier.weight(1f).padding(bottom = 10.dp), style = MaterialTheme.typography.titleLarge, maxLines = 1,
             )
-            // Only when it matters: a reading old enough that the car may no longer be as shown.
-            val at = Repo.fetchedAt
-            if (at != null && nowSeconds() - at > STALE_SECONDS) {
-                TextMMD(ago(at), Modifier.padding(bottom = 12.dp, end = 4.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 1)
-            }
             Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "Charging", Modifier.padding(bottom = 12.dp))
         }
         BatteryBar(car.battery ?: 0, car.chargeLimit)
         Spacer(Modifier.height(8.dp))
+        // One line for how the car is, as on Tesla's own app: what it is doing, anything out of the ordinary,
+        // and how old that is once it is old enough to matter. While it is being read, it says so; a still
+        // word, not a spinner, which an e-ink screen cannot draw without smearing.
+        val at = Repo.fetchedAt
+        val state = car.notices().take(2).joinToString(" · ").ifEmpty { if (car.driving == true) "Driving" else "Parked" }
+        val reading = Repo.busy?.takeIf { Repo.pending == null }
         TextMMD(
-            car.notices().take(2).joinToString(" · ").ifEmpty { "All closed" },
+            when {
+                reading != null -> if (reading.startsWith("Waking")) "Waking the car…" else "Updating…"
+                // An old reading's charging time is no longer true, and the line has no room for it anyway.
+                at != null && nowSeconds() - at > STALE_SECONDS ->
+                    listOfNotNull("Last seen ${ago(at)}", car.notices().firstOrNull { it != car.chargingText() }).joinToString(" · ")
+                else -> state
+            },
             style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
     }

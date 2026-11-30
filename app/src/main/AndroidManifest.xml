@@ -9,7 +9,7 @@
     <!--
       Only for Bluetooth, and only asked for on its page. Finding the car means scanning, and
       the car announces itself as a beacon, which Android hides from apps that promise never to use scans for
-      location. So the scan needs the location permission, though the app never asks where the phone is.
+      location. So the scan needs the location permission, which the app otherwise uses only to say how far away the car is, on the phone.
     -->
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
