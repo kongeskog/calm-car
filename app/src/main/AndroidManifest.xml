@@ -22,9 +22,10 @@
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
 
-    <!-- So the app can open Mudita's Maps, which takes no location links. -->
+    <!-- So the app can open Mudita's Maps, and show the home-screen option only when Kalmer is installed. -->
     <queries>
         <package android:name="com.mudita.maps" />
+        <package android:name="com.kongeskog.kalmer" />
     </queries>
 
     <application

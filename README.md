@@ -44,12 +44,12 @@ The screenshots show a made-up car, not a real one.
 
 ## What it does
 
-- **Home:** a black-and-white Model 3 illustration showing live locks (folded mirrors), doors, vented windows,
-  frunk, trunk, charge port, charging cable, climate airflow, sentry mode and headlight flash (can be toggled
-  off under the gear, Show car); compact battery percentage and charge bar with the limit marked (tap it for
-  Charging); one status line (parked, driving, asleep, charging, open doors/trunks/windows, sentry, or
-  "Last seen 1h ago"); and four customizable one-tap quick controls (lock, climate, charge port and trunk by
-  default—long-press any button, or open the gear then Quick controls, to replace or swap them with a tap).
+- **Home:** a black-and-white Model 3 illustration ([interactive preview](https://kongeskog.github.io/calm-car/))
+  showing live locks (folded mirrors), doors, vented windows, frunk, trunk, charge port, charging cable, climate
+  airflow, sentry mode and headlight flash; compact battery readout (percent or range) and charge bar with the
+  limit marked (tap it for Charging); one status line (parked, driving, asleep, charging, open
+  doors/trunks/windows, sentry, or "Last seen 1h ago"); and four customizable one-tap quick controls (lock,
+  climate, charge port and trunk by default—long-press any button to replace or swap them with a tap).
   The icon is the state, and a heavier border marks what is on or open.
 - **Climate:** inside and outside temperature, on and off, set temperature, defrost, seat and steering wheel
   heaters, keep-on, dog and camp modes, cabin overheat protection and the temperature it steps in at.
@@ -63,13 +63,14 @@ The screenshots show a made-up car, not a real one.
   `geo:` links opens on the spot. Mudita's Maps takes no links, so for it the coordinates are copied and Maps
   is opened to paste them into its search.
 - **More** (the gear): odometer, tire pressures, software version, installing a waiting update, Bluetooth,
-  the Tesla account, units, switching between cars if the account has several, and what the month has cost.
-- **On the home screen**, if you turn it on (the gear, Show on home screen): the battery level and whether
-  the car is locked are offered to other apps on the phone, so a launcher can show them. The
-  [Kalmer](https://github.com/kongeskog/kalmer) launcher puts them beside the weather. Where the car is, is
-  never offered.
-- **Units:** miles or kilometres, °F or °C, psi or bar. They start as set in the car when a Tesla account
-  says so, otherwise as usual for the phone's region, and can be changed under the gear.
+  the Tesla account (including what the month has cost), units, and switching between cars if the account
+  has several.
+- **On the home screen**, if [Kalmer](https://github.com/kongeskog/kalmer) launcher is installed and you turn
+  it on (the gear, Show on home screen): the battery level and whether the car is locked are shared with
+  Kalmer so it can show them beside the weather. Where the car is, is never offered.
+- **Units:** miles or kilometres, percent or range for the battery readout, °F or °C, psi or bar. They start
+  as set in the car when a Tesla account says so, otherwise as usual for the phone's region, and can be changed
+  under the gear.
 - **Charge notifications**, if you turn them on: one notification when the car has finished charging, or
   stopped short.
 - **Unlock on approach**, if you turn it on: with the phone in your pocket, the car unlocks when you pull the

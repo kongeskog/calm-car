@@ -2,6 +2,7 @@ package com.kongeskog.car
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -44,7 +46,6 @@ import androidx.compose.material.icons.outlined.Luggage
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Thermostat
 import androidx.compose.material.icons.outlined.Window
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material.icons.outlined.Refresh
@@ -85,18 +86,6 @@ fun HomeScreen(open: (Page) -> Unit, onCustomizeQuick: (Int?) -> Unit = {}) {
                 }
                 IconButton(onClick = { open(Page.SETTINGS) }) { Icon(Icons.Outlined.Settings, "More") }
             }
-        } else {
-            // Borderless header like Tesla's own app: lets the car name flow seamlessly into battery and car.
-            Row(
-                Modifier.fillMaxWidth().height(48.dp).padding(start = 16.dp, end = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextMMD(car.name, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1)
-                if (!Repo.signedOut && !Repo.unset) IconButton(onClick = { Repo.refresh(wake = Repo.asleep) }, enabled = idle) {
-                    Icon(Icons.Outlined.Refresh, "Update")
-                }
-                IconButton(onClick = { open(Page.SETTINGS) }) { Icon(Icons.Outlined.Settings, "More") }
-            }
         }
         when {
             Repo.unset -> Welcome(onBluetooth = { open(Page.BLUETOOTH) }, onTesla = { open(Page.ACCOUNT) })
@@ -110,40 +99,60 @@ fun HomeScreen(open: (Page) -> Unit, onCustomizeQuick: (Int?) -> Unit = {}) {
                 else -> Note(Repo.problem ?: "Could not read the car", action = "Try again") { Repo.refresh() }
             }
             else -> {
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                    if (Store.showCar) {
-                        Box(Modifier.fillMaxWidth()) {
-                            Model3CarVisual(
-                                car.toVisualSpec(headlightsOn = Repo.pending == Command.Flash),
-                                Modifier
-                                    .clickable { open(if (Repo.demo) Page.CAR_PREVIEW else Page.CONTROLS) }
-                                    .padding(start = 20.dp, end = 20.dp, top = 4.dp),
-                            )
-                            Hero(car, Modifier.align(Alignment.TopStart)) { open(Page.CHARGING) }
+                // Sized to fill the Kompakt screen edge-to-edge as one non-scrolling page, with
+                // balanced padding around the car and quick actions and the four rows anchored flush
+                // to the foot. Still scrolls gracefully if the status line is open or text is larger.
+                BoxWithConstraints(Modifier.weight(1f)) {
+                    Column(
+                        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight),
+                        verticalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column {
+                            // Unified Tesla-style top stage: tucks the car comfortably higher beneath
+                            // the header while keeping full clearance for longest-case battery/status
+                            // text and an unclipped open trunk on the right.
+                            Box(Modifier.fillMaxWidth()) {
+                                Model3CarVisual(
+                                    car.toVisualSpec(headlightsOn = Repo.pending == Command.Flash),
+                                    Modifier
+                                        .padding(start = 16.dp, end = 16.dp, top = 38.dp)
+                                        .clickable { open(if (Repo.demo) Page.CAR_PREVIEW else Page.CONTROLS) },
+                                )
+                                Hero(car, Modifier.align(Alignment.TopStart).padding(top = 36.dp)) { open(Page.CHARGING) }
+                                Row(
+                                    Modifier.fillMaxWidth().height(40.dp).padding(start = 16.dp, end = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    TextMMD(car.name, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1)
+                                    if (!Repo.signedOut && !Repo.unset) IconButton(onClick = { Repo.refresh(wake = Repo.asleep) }, enabled = idle) {
+                                        Icon(Icons.Outlined.Refresh, "Update")
+                                    }
+                                    IconButton(onClick = { open(Page.SETTINGS) }) { Icon(Icons.Outlined.Settings, "More") }
+                                }
+                            }
+                            QuickActions(car) { slot ->
+                                Feedback.touch()
+                                onCustomizeQuick(slot)
+                            }
                         }
-                    } else {
-                        CompactHero(car) { open(Page.CHARGING) }
-                        HorizontalDividerMMD(thickness = 1.dp)
-                    }
-                    QuickActions(car) { slot ->
-                        Feedback.touch()
-                        onCustomizeQuick(slot)
-                    }
-                    HorizontalDividerMMD(thickness = 1.dp)
-                    LineRow("Controls", bold = true, icon = Icons.Outlined.DirectionsCar, onClick = { open(Page.CONTROLS) })
-                    LineRow("Climate", bold = true, icon = Icons.Outlined.Thermostat, onClick = { open(Page.CLIMATE) }) {
-                        Value(if (car.climateOn == true) "On · ${car.degrees(car.setC)}" else "${car.degrees(car.insideC)} inside")
-                    }
-                    LineRow("Location", bold = true, icon = Icons.Outlined.Place, onClick = { open(Page.LOCATION) }) {
-                        // How far away when the phone knows where it is itself; failing that the place. How old the
-                        // position is only when it is old enough that the car may have moved since.
-                        Value(Repo.position?.let { p ->
-                            Whereabouts.to(p)?.let { car.away(it.first) } ?: p.name
-                                ?: if (nowSeconds() - p.at > STALE_SECONDS) "Last seen ${ago(p.at)}" else ""
-                        }.orEmpty())
-                    }
-                    LineRow("Schedule", bold = true, icon = Icons.Outlined.Timer, onClick = { open(Page.SCHEDULES) }) {
-                        Value(Timed.entries.mapNotNull { Store.schedule(it)?.takeIf { s -> s.enabled } }.minByOrNull { it.minutes }?.let { car.timeOfDay(it.minutes) }.orEmpty())
+                        Column {
+                            HorizontalDividerMMD(thickness = 1.dp)
+                            LineRow("Controls", bold = true, icon = Icons.Outlined.DirectionsCar, onClick = { open(Page.CONTROLS) })
+                            LineRow("Climate", bold = true, icon = Icons.Outlined.Thermostat, onClick = { open(Page.CLIMATE) }) {
+                                Value(if (car.climateOn == true) "On · ${car.degrees(car.setC)}" else "${car.degrees(car.insideC)} inside")
+                            }
+                            LineRow("Location", bold = true, icon = Icons.Outlined.Place, onClick = { open(Page.LOCATION) }) {
+                                // How far away when the phone knows where it is itself; failing that the place. How old the
+                                // position is only when it is old enough that the car may have moved since.
+                                Value(Repo.position?.let { p ->
+                                    Whereabouts.to(p)?.let { car.away(it.first) } ?: p.name
+                                        ?: if (nowSeconds() - p.at > STALE_SECONDS) "Last seen ${ago(p.at)}" else ""
+                                }.orEmpty())
+                            }
+                            LineRow("Schedule", bold = true, icon = Icons.Outlined.Timer, onClick = { open(Page.SCHEDULES) }, divider = false) {
+                                Value(Timed.entries.mapNotNull { Store.schedule(it)?.takeIf { s -> s.enabled } }.minByOrNull { it.minutes }?.let { car.timeOfDay(it.minutes) }.orEmpty())
+                            }
+                        }
                     }
                 }
                 StatusLine()
@@ -164,7 +173,7 @@ private fun QuickActions(car: CarState, onCustomize: (Int) -> Unit) {
     if (pendingConfirm != null) {
         val (question, action) = pendingConfirm.confirm() ?: ("" to "")
         Row(
-            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp).height(48.dp),
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp).height(48.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             TextMMD(question, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, maxLines = 1)
@@ -178,7 +187,7 @@ private fun QuickActions(car: CarState, onCustomize: (Int) -> Unit) {
         }
         return
     }
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Store.quickControls.forEachIndexed { index, control ->
             val command = control.command(car)
             QuickAction(
@@ -209,29 +218,12 @@ private const val STALE_SECONDS = 10 * 60
  */
 @Composable
 private fun Hero(car: CarState, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Column(modifier.widthIn(max = 176.dp).clickable(onClick = onClick).padding(start = 16.dp, top = 4.dp, end = 12.dp, bottom = 4.dp)) {
+    Column(modifier.widthIn(max = 220.dp).clickable(onClick = onClick).padding(start = 16.dp, top = 2.dp, end = 12.dp, bottom = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             BatteryBar(car.battery ?: 0, car.chargeLimit)
             Spacer(Modifier.width(8.dp))
-            TextMMD(car.battery?.let { "$it%" } ?: "–", fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            TextMMD(car.batteryText(Store.showRange), fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         }
-        StatusSummary(car)
-    }
-}
-
-/** Text-only battery header shown when "Show car" is turned off in settings. */
-@Composable
-private fun CompactHero(car: CarState, onClick: () -> Unit) {
-    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            BatteryBar(car.battery ?: 0, car.chargeLimit)
-            Spacer(Modifier.width(10.dp))
-            TextMMD(car.battery?.let { "$it%" } ?: "–", fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-            Spacer(Modifier.width(10.dp))
-            TextMMD("·  ${car.range()}", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1)
-            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "Charging", Modifier.size(22.dp))
-        }
-        Spacer(Modifier.height(4.dp))
         StatusSummary(car)
     }
 }

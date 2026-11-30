@@ -219,7 +219,7 @@ fun CostScreen(onBack: () -> Unit) {
  * the car, and the permission to see where the car is.
  */
 @Composable
-fun AccountScreen(onBack: () -> Unit, onKeys: () -> Unit) {
+fun AccountScreen(onBack: () -> Unit, onKeys: () -> Unit, onCost: () -> Unit) {
     val context = LocalContext.current
     val idle = Repo.busy == null
     Column(Modifier.fillMaxSize()) {
@@ -238,6 +238,7 @@ fun AccountScreen(onBack: () -> Unit, onKeys: () -> Unit) {
                 if (!Repo.signedOut) {
                     LineRow(if (Store.paired) "Internet key on the car" else "Internet key not on the car") { SmallButton("Check", idle) { Repo.checkPaired() } }
                     LineRow("Location") { Value(if (Store.locationAllowed) "Allowed" else "Not allowed") }
+                    LineRow("Cost this month", onClick = onCost) { Value(Usage.text()) }
                 }
             }
         }
@@ -245,7 +246,7 @@ fun AccountScreen(onBack: () -> Unit, onKeys: () -> Unit) {
     }
 }
 
-/** Miles or kilometres, Fahrenheit or Celsius, psi or bar. Each row shows what is in force; tapping it changes it. */
+/** Miles or kilometres, percent or range, Fahrenheit or Celsius, psi or bar. Each row shows what is in force; tapping it changes it. */
 @Composable
 fun UnitsScreen(onBack: () -> Unit) {
     // Read from the car on screen where there is one, so the page always agrees with the rest of the app.
@@ -254,6 +255,7 @@ fun UnitsScreen(onBack: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         AppBar("Units", onBack)
         LineRow("Distance") { SmallButton(if (miles) "Miles" else "Kilometres") { Repo.chooseUnits(!miles, fahrenheit, psi) } }
+        LineRow("Battery") { SmallButton(if (Store.showRange) (if (miles) "Miles" else "Kilometres") else "Percent") { Store.saveShowRange(!Store.showRange) } }
         LineRow("Temperature") { SmallButton(if (fahrenheit) "°F" else "°C") { Repo.chooseUnits(miles, !fahrenheit, psi) } }
         LineRow("Tire pressure") { SmallButton(if (psi) "psi" else "bar") { Repo.chooseUnits(miles, fahrenheit, !psi) } }
     }

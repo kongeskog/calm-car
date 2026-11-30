@@ -338,6 +338,20 @@ class ScheduleTest {
         assertTrue(Command.Climate(on = false).alreadySo("already_off"))
         assertEquals(false, Command.Trunk.alreadySo("already closed"))
     }
+
+    @Test fun batteryTextSwitchesBetweenPercentAndRangeWithFallback() {
+        val us = CarState("X", "Car", battery = 72, rangeMiles = 214.6, miles = true)
+        assertEquals("72%", us.batteryText(asRange = false))
+        assertEquals("215 mi", us.batteryText(asRange = true))
+
+        val metric = us.copy(miles = false)
+        assertEquals("72%", metric.batteryText(asRange = false))
+        assertEquals("345 km", metric.batteryText(asRange = true))
+
+        val noRange = us.copy(rangeMiles = null)
+        assertEquals("72%", noRange.batteryText(asRange = true))
+        assertEquals("–", noRange.copy(battery = null).batteryText(asRange = true))
+    }
 }
 
 class CarVisualTest {

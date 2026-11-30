@@ -31,9 +31,12 @@ import com.mudita.mmd.components.text_field.TextFieldMMD
 /** What is not about driving the car today: its details, the Tesla account, and what the month has cost. */
 @Composable
 fun SettingsScreen(
-    onBack: () -> Unit, onCar: () -> Unit, onTesla: () -> Unit, onBluetooth: () -> Unit, onCars: () -> Unit, onCost: () -> Unit,
-    onUnits: () -> Unit, onQuickControls: () -> Unit,
+    onBack: () -> Unit, onCar: () -> Unit, onTesla: () -> Unit, onBluetooth: () -> Unit, onCars: () -> Unit,
+    onUnits: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val resumed = LocalResumed.current
+    val kalmerInstalled = remember(context, resumed) { isKalmerInstalled(context) }
     Column(Modifier.fillMaxSize()) {
         AppBar("More", onBack)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
@@ -47,10 +50,9 @@ fun SettingsScreen(
         // The two ways of reaching the car. Either is enough, and with both, Bluetooth is tried first.
         LineRow("Bluetooth", onClick = onBluetooth) { Value(if (Store.bluetoothAdded) "On" else "Not set") }
         LineRow("Tesla account", onClick = onTesla) { Value(if (Store.clientId.isNotBlank() && Store.hasSecret) "Set" else "Not set") }
-        // What only Tesla's servers can do: several cars, a bill, and a look at the car while the app is shut.
+        // What only Tesla's servers can do: several cars, and a look at the car while the app is shut.
         if (!Repo.demo && Store.clientId.isNotBlank()) {
             if (Store.carCount > 1) LineRow("Switch car", onClick = onCars) { Value("${Store.carCount} cars") }
-            LineRow("Cost this month", onClick = onCost) { Value(Usage.text()) }
             SettingRow("Charge notifications", Store.chargeNotices) { on ->
                 Store.saveChargeNotices(on)
                 val car = Repo.car
@@ -60,12 +62,11 @@ fun SettingsScreen(
         if (!Repo.unset) {
             LineRow("Units", onClick = onUnits) {
                 val (miles, fahrenheit, _) = Repo.car?.let { Triple(it.miles, it.fahrenheit, it.psi) } ?: Repo.units()
-                Value("${if (miles) "mi" else "km"} · ${if (fahrenheit) "°F" else "°C"}")
+                val battery = if (Store.showRange) "range" else "%"
+                Value("${if (miles) "mi" else "km"} · ${if (fahrenheit) "°F" else "°C"} · $battery")
             }
-            LineRow("Quick controls", onClick = onQuickControls)
-            SettingRow("Show car", Store.showCar) { Store.saveShowCar(it) }
             SettingRow("Vibrate when car responds", Store.buzz) { Store.saveBuzz(it) }
-            SettingRow("Show on home screen", Store.shareSummary) { Store.saveShareSummary(it) }
+            if (kalmerInstalled) SettingRow("Show on home screen", Store.shareSummary) { Store.saveShareSummary(it) }
         }
         SettingRow("Status bar", Store.statusBar) { Store.saveStatusBar(it) }
         LineRow("Version") { Value(BuildConfig.VERSION_NAME) }

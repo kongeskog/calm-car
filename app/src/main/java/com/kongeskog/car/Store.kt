@@ -56,10 +56,10 @@ object Store {
         bluetoothCar = prefs.getString("bluetooth_car", "").orEmpty()
         bluetoothAtLimit = prefs.getBoolean("bluetooth_at_limit", false)
         buzz = prefs.getBoolean("buzz", true)
-        showCar = prefs.getBoolean("show_car", true)
         quickControls = QuickControl.parse(prefs.getString("quick_controls", null))
         statusBar = prefs.getBoolean("status_bar", false)
         shareSummary = prefs.getBoolean("share_summary", false)
+        showRange = prefs.getBoolean("unit_battery_range", false)
         unitChoices = Unit3(choice("unit_miles"), choice("unit_fahrenheit"), choice("unit_psi"))
         approach = prefs.getBoolean("approach", false)
         approachMoved = prefs.getBoolean("approach_moved", false)
@@ -239,13 +239,13 @@ object Store {
         prefs.edit().putBoolean("buzz", on).apply()
     }
 
-    /** Whether the home screen draws the car illustration above the quick actions. */
-    var showCar by mutableStateOf(true)
+    /** Whether the battery readout shows estimated range (miles/km) instead of percent. */
+    var showRange by mutableStateOf(false)
         private set
 
-    fun saveShowCar(on: Boolean) {
-        showCar = on
-        prefs.edit().putBoolean("show_car", on).apply()
+    fun saveShowRange(on: Boolean) {
+        showRange = on
+        prefs.edit().putBoolean("unit_battery_range", on).apply()
     }
 
     /** The four quick controls shown on the home screen, in order. */

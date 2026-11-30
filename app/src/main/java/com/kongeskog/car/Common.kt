@@ -99,6 +99,10 @@ fun CarState.distance(miles: Double?): String = when {
 
 fun CarState.range(): String = distance(rangeMiles)
 
+/** Battery level shown on Home and Charging: estimated range when [asRange] is on (falling back to % if range is missing), otherwise percent. */
+fun CarState.batteryText(asRange: Boolean): String =
+    if (asRange && rangeMiles != null) range() else battery?.let { "$it%" } ?: "–"
+
 /** Two tyres on one axle, such as "40 · 39 psi". */
 fun CarState.pressures(first: Int): String {
     fun one(bar: Double?) = when {
@@ -270,6 +274,7 @@ fun LineRow(
     bold: Boolean = false,
     icon: ImageVector? = null,
     onClick: (() -> Unit)? = null,
+    divider: Boolean = true,
     trailing: @Composable () -> Unit = {},
 ) {
     Row(
@@ -288,7 +293,7 @@ fun LineRow(
         trailing()
         if (onClick != null) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null)
     }
-    HorizontalDividerMMD(thickness = 1.dp)
+    if (divider) HorizontalDividerMMD(thickness = 1.dp)
 }
 
 @Composable
