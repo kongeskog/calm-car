@@ -7,6 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.rememberScrollState
@@ -157,6 +158,42 @@ fun AppBar(title: String, onBack: (() -> Unit)? = null, actions: @Composable () 
         },
         actions = { actions() },
     )
+}
+
+/**
+ * One step of setting something up: where it stands in the sequence, what it is, why, and what to tap.
+ * Explanations belong here and on the welcome page; everywhere else the app keeps to labels.
+ */
+@Composable
+fun Guide(step: String, title: String, body: String, modifier: Modifier = Modifier, actions: @Composable () -> Unit) {
+    Column(modifier.fillMaxWidth().padding(16.dp)) {
+        if (step.isNotEmpty()) {
+            TextMMD(step, style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(4.dp))
+        }
+        TextMMD(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(12.dp))
+        TextMMD(body, style = MaterialTheme.typography.bodyLarge)
+        Spacer(Modifier.height(24.dp))
+        actions()
+    }
+}
+
+/** A choice on the welcome page: what it is, and what it takes. */
+@Composable
+fun OptionCard(title: String, body: String, onClick: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth()
+            .border(2.dp, MaterialTheme.colorScheme.onBackground, androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick).padding(16.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextMMD(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null)
+        }
+        Spacer(Modifier.height(8.dp))
+        TextMMD(body, style = MaterialTheme.typography.bodyLarge)
+    }
 }
 
 /** Static centred message, with an optional way forward. */
@@ -436,9 +473,12 @@ fun BatteryBar(percent: Int, limit: Int?, modifier: Modifier = Modifier) {
 @Composable
 fun StatusLine(extra: @Composable () -> Unit = {}) {
     val busy = Repo.busy
-    val text = busy ?: Repo.problem ?: Repo.fetchedAt?.let {
-        if (Repo.asleep) "Asleep · as of ${ago(it)}" else "Updated ${ago(it)}"
-    }.orEmpty()
+    // Normally the line is only there when something went wrong.
+    // Progress and the age of the reading are for finding faults, and are a setting.
+    if (!Store.statusBar && Repo.problem == null) return
+    // Whether the car is asleep is not the person's concern: a command wakes it, and so does asking for an update.
+    val text = if (Store.statusBar) busy ?: Repo.problem ?: Repo.fetchedAt?.let { "Updated ${ago(it)}" }.orEmpty()
+    else Repo.problem.orEmpty()
     HorizontalDividerMMD(thickness = 1.dp)
     // 52dp: with the title bar and seven rows this is exactly what the Kompakt's screen holds.
     Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -446,7 +486,7 @@ fun StatusLine(extra: @Composable () -> Unit = {}) {
             if (Repo.demo) "Demo · $text" else text, Modifier.weight(1f),
             style = MaterialTheme.typography.bodyMedium, maxLines = 2,
         )
-        if (Repo.asleep && busy == null) SmallButton("Wake") { Repo.refresh(wake = true) } else extra()
+        extra()
     }
 }
 

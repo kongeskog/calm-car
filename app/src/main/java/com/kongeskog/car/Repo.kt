@@ -20,7 +20,7 @@ object Repo {
     /** True when the demo car was asked for on a phone that is set up with a real one. */
     private var forced = false
 
-    /** True when the phone has no Tesla credentials, or the demo was asked for, and a made-up car is shown. */
+    /** True when the made-up car was asked for at launch, for screenshots. Never shown otherwise. */
     var demo by mutableStateOf(false)
         private set
 
@@ -53,25 +53,81 @@ object Repo {
     var settled by mutableStateOf(0)
         private set
 
-    /** Also called when the credentials change in settings. */
+    /** True when the car is reached over Bluetooth alone: there is no Tesla account, or its credit is being spared. */
+    var nearbyOnly by mutableStateOf(false)
+        private set
+
+    /** True while a Tesla account is set up but left alone because the month's credit is nearly used. */
+    val sparing get() = nearbyOnly && Store.clientId.isNotBlank()
+
+    /**
+     * Bluetooth alone is the way when no Tesla account is set up and a VIN has been typed, and, if asked for,
+     * when the account's credit for the month is nearly gone and this phone is a key.
+     */
+    private fun wantsNearby(): Boolean {
+        if (forced || Store.vin.isBlank()) return false
+        if (Store.clientId.isBlank()) return true
+        return Store.bluetoothAtLimit && Store.bluetoothAdded && Usage.nearLimit
+    }
+
+    /** Chooses how the car is reached. What is on the screen stays. */
+    private fun pick() {
+        nearbyOnly = wantsNearby()
+        demo = forced
+        unset = !forced && Store.clientId.isBlank() && !nearbyOnly
+        link = when {
+            // A phone that is not set up has no car to reach; the made-up one stands in and is never read.
+            demo || unset -> Demo()
+            nearbyOnly -> Nearby(Store.app)
+            else -> Fleet(
+                BuildConfig.API_BASE,
+                Store.commandKey.takeIf { it.isNotBlank() }?.let { runCatching { CommandKey.parse(it) }.getOrNull() },
+            )
+        }
+        // The developer app's own token sees no cars on a personal account, so an owner has to sign in.
+        signedOut = !demo && !unset && !nearbyOnly && Store.refreshToken.isBlank()
+    }
+
+    /**
+     * The units in force. What is chosen in the app comes first. Failing that, the units set in the car, which
+     * only Tesla's servers pass on; failing that, the ones usual where the phone's language is from.
+     */
+    fun units(fromCar: CarState? = null): Triple<Boolean, Boolean, Boolean> {
+        val chosen = Store.unitChoices
+        val country = java.util.Locale.getDefault().country
+        return Triple(
+            chosen.miles ?: fromCar?.miles ?: (country in setOf("US", "GB", "LR", "MM")),
+            chosen.fahrenheit ?: fromCar?.fahrenheit ?: (country in setOf("US", "LR", "BS", "BZ", "KY", "PW")),
+            chosen.psi ?: fromCar?.psi ?: (country in setOf("US", "GB")),
+        )
+    }
+
+    /** A reading as the screens show it, in the units in force. */
+    private fun shown(o: org.json.JSONObject): CarState {
+        val read = parseState(o)
+        val (miles, fahrenheit, psi) = units(read.takeIf { o.has("gui_settings") })
+        return read.copy(miles = miles, fahrenheit = fahrenheit, psi = psi)
+    }
+
+    /** Chooses the units in the app and shows the car in them at once. */
+    fun chooseUnits(miles: Boolean, fahrenheit: Boolean, psi: Boolean) {
+        Store.saveUnits(miles, fahrenheit, psi)
+        car = car?.copy(miles = miles, fahrenheit = fahrenheit, psi = psi)
+    }
+
+    /** Also called when the credentials or the car change in settings. */
     fun init(forceDemo: Boolean = forced) {
         forced = forceDemo
-        demo = forced || Store.clientId.isBlank()
-        link = if (demo) Demo() else Fleet(
-            BuildConfig.API_BASE,
-            Store.commandKey.takeIf { it.isNotBlank() }?.let { runCatching { CommandKey.parse(it) }.getOrNull() },
-        )
-        // The developer app's own token sees no cars on a personal account, so an owner has to sign in.
-        signedOut = !demo && Store.refreshToken.isBlank()
+        Usage.init()
+        pick()
         car = null
         fetchedAt = null
         asleep = false
         problem = null
         readAt = 0
-        position = if (demo) null else Store.position()
-        Usage.init()
-        if (!demo) Store.reading()?.let { (o, at) ->
-            car = parseState(o)
+        position = if (demo || unset) null else Store.position()
+        if (!demo && !unset) Store.reading()?.let { (o, at) ->
+            car = shown(o)
             fetchedAt = at
         }
     }
@@ -82,7 +138,14 @@ object Repo {
         // A new month starts the cost count again, even if the app has been open since the last one.
         Usage.init()
         if (Store.takeDelivery()) init()
+        // A new month, or the credit running low, can change how the car is reached.
+        if (wantsNearby() != nearbyOnly) pick()
+        if (unset) return
+        // With both ways set up, find out now whether the car is near, before anything is tapped.
+        if (!demo && !nearbyOnly && Store.bluetoothAdded) scope.launch { runCatching { Bluetooth.look(Store.app, Store.vin) } }
         if (signedOut) return
+        // Bluetooth alone has nothing to read until this phone is a key and may use Bluetooth.
+        if (nearbyOnly && (!Store.bluetoothAdded || !Bluetooth.granted(Store.app))) return
         // Coming back within a minute shows what is already there.
         if (nowSeconds() - readAt < 60) return
         refresh()
@@ -133,16 +196,22 @@ object Repo {
         init()
     }
 
-    /** True when the demo is all there is, because the phone has not been set up. */
-    val unset get() = demo && !forced
+    /** True when the phone has not been set up: no Tesla account and no car for Bluetooth. The welcome page shows. */
+    var unset by mutableStateOf(false)
+        private set
 
     /** When the car was last asked, whatever the age of what it answered. */
     private var readAt = 0L
 
     private suspend fun read() {
         val r = link.state(vin())
+        if (!demo) {
+            // What was and was not in the reading, never the values: enough to see why something shows as a dash.
+            fun has(o: org.json.JSONObject?) = "vin=${o?.has("vin")} odometer=${o?.optJSONObject("vehicle_state")?.has("odometer")} blocks=${o?.keys()?.asSequence()?.filter { o.optJSONObject(it) != null }?.joinToString(",")}"
+            Log.i("Car", "reading: asleep=${r.asleep} new[${has(r.data)}] stored[${has(Store.reading()?.first)}]")
+        }
         if (r.asleep && !demo) carryOver(r.data, Store.reading()?.first)
-        val read = parseState(r.data)
+        val read = shown(r.data)
         read.position?.let {
             position = it
             if (!demo) Store.savePosition(it)
@@ -205,6 +274,7 @@ object Repo {
             } finally {
                 busy = null
                 pending = null
+                if (!forced && wantsNearby() != nearbyOnly) pick()
                 if (command != null) {
                     settled++
                     if (!demo) if (failed) Feedback.failed() else Feedback.done()
@@ -220,10 +290,23 @@ object Repo {
     /** Something done over Bluetooth, shown in the status line like everything else. */
     fun nearby(label: String, command: Command? = null, work: suspend () -> Unit) = attempt(label, command, work)
 
-    /** Sends [command] straight to the car over Bluetooth. */
-    fun runNearby(command: Command) = attempt("Sending over Bluetooth", command) {
-        Bluetooth.send(Store.app, Store.vin, command)
-        car = car?.after(command)
+    /** Called when the car has just taken this phone's key: with Bluetooth alone, that is when there is first something to read. */
+    fun keyAdded() {
+        if (wantsNearby() != nearbyOnly) pick()
+        if (nearbyOnly) confirmLater()
+    }
+
+    /**
+     * The car's own word on its locks and doors, heard over Bluetooth while the phone key is connected. It
+     * goes over the last reading, so the lock on the screen follows the car when a handle unlocks it. May
+     * arrive when the app has no screen open, in which case only the stored reading changes.
+     */
+    fun heard(vin: String, status: com.tesla.generated.vcsec.Vcsec.VehicleStatus) {
+        if (demo || vin != Store.vin) return
+        val earlier = Store.reading() ?: return
+        val json = nearJson(vin, status, null, earlier.first)
+        Store.saveReading(json, earlier.second)
+        if (car != null) car = shown(json).copy(position = null)
     }
 
     /** Puts a message in the status line. */
@@ -256,6 +339,21 @@ object Repo {
 
     private suspend fun carryOut(command: Command) {
         val vin = vin()
+        // Bluetooth first where the car takes it: it is free, needs no signal and does not wake anything at
+        // Tesla. Only a car that was never reached is then tried through Tesla, so nothing is ever sent twice.
+        // Not when the car was just looked for and not heard: then the wait would be for nothing.
+        val triedNearby = !nearbyOnly && nearbyCan(command) && !Bluetooth.away
+        if (triedNearby) {
+            busy = "Trying Bluetooth"
+            try {
+                Bluetooth.send(Store.app, vin, command, quick = true)
+                car = car?.after(command)
+                return
+            } catch (e: NotReached) {
+                Log.i("Car", "bluetooth first: ${e.message}")
+                busy = "Sending to the car"
+            }
+        }
         suspend fun wake() {
             busy = "Waking the car"
             if (!link.wake(vin)) throw CarError("The car did not wake")
@@ -274,7 +372,7 @@ object Repo {
             if (neverSent(e)) {
                 // Never reaching Tesla is plain: nothing was sent. If this phone's Bluetooth key is on the car
                 // and the command is one the car takes over Bluetooth, that is the way through with no signal.
-                if (!nearbyCan(command)) throw e
+                if (triedNearby || nearbyOnly || !nearbyCan(command)) throw e
                 busy = "No signal. Trying Bluetooth"
                 Bluetooth.send(Store.app, vin, command)
                 car = car?.after(command)

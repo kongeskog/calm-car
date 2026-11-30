@@ -3,8 +3,11 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- A short buzz when the car has done what was asked, as the screen has no flourish to show it. -->
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Unlock on approach: the app has to stay running and listening for the car, and start again after a restart. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!--
-      Only for the experimental Bluetooth page, and only asked for there. Finding the car means scanning, and
+      Only for Bluetooth, and only asked for on its page. Finding the car means scanning, and
       the car announces itself as a beacon, which Android hides from apps that promise never to use scans for
       location. So the scan needs the location permission, though the app never asks where the phone is.
     -->
@@ -12,6 +15,11 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!--
+      Optional, and asked for only from the Bluetooth page. Without it, unlock on approach works from the
+      moment the app is next opened after the phone restarts; with it, straight after the restart.
+    -->
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
 
     <!-- So the app can open Mudita's Maps, which takes no location links. -->
@@ -38,5 +46,13 @@
 
         <!-- The charge-finished alarm. Only the system can reach it. -->
         <receiver android:name=".ChargeReceiver" android:exported="false" />
+
+        <!-- Unlock on approach. Runs only while that setting is on. -->
+        <service android:name=".PhoneKeyService" android:exported="false" android:foregroundServiceType="connectedDevice" />
+        <receiver android:name=".BootReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

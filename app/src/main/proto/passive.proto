@@ -1,0 +1,80 @@
+syntax = "proto3";
+
+// NOT published by Tesla. These are the messages its phone key uses to unlock the car when a handle is
+// pulled, as recovered from Tesla's own app by others (github.com/trifinite/vcsec-archive, VCSEC.proto).
+// They are kept apart from vcsec.proto, which tools/update-protos.sh overwrites from Tesla's repository.
+// Each message here stands in for one in vcsec.proto and carries only the fields Tesla's file leaves out,
+// with the same field numbers, so the bytes are the same.
+
+package Passive;
+
+option java_package = "com.kongeskog.car.passive";
+option java_outer_classname = "Passive";
+
+enum AuthenticationLevel_E {
+    AUTHENTICATION_LEVEL_NONE = 0;
+    AUTHENTICATION_LEVEL_UNLOCK = 1;
+    AUTHENTICATION_LEVEL_DRIVE = 2;
+}
+
+enum AuthenticationReason_E {
+    AUTHENTICATIONREASON_NOT_DOCUMENTED = 0;
+    AUTHENTICATIONREASON_IDENTIFICATION = 1;
+    AUTHENTICATIONREASON_POWER_ON_VEHICLE_REQUEST = 2;
+    AUTHENTICATIONREASON_GTW_REQUEST = 3;
+    AUTHENTICATIONREASON_UI_UNLOCK_PASSIVE_AUTH = 4;
+    AUTHENTICATIONREASON_PASSIVE_UNLOCK_EXTERIOR_HANDLE_PULL = 5;
+    AUTHENTICATIONREASON_PASSIVE_UNLOCK_INTERIOR_HANDLE_PULL = 6;
+    AUTHENTICATIONREASON_PASSIVE_UNLOCK_AUTOPRESENT_DOOR = 7;
+    AUTHENTICATIONREASON_ENTERED_HIGHER_AUTH_ZONE = 8;
+    AUTHENTICATIONREASON_WALK_UP_UNLOCK = 9;
+    AUTHENTICATIONREASON_IMMOBILIZER = 10;
+}
+
+enum AuthenticationRejection_E {
+    AUTHENTICATIONREJECTION_NONE = 0;
+    AUTHENTICATIONREJECTION_DEVICE_STATIONARY = 1;
+    AUTHENTICATIONREJECTION_PASSIVE_DISABLED = 2;
+    AUTHENTICATIONREJECTION_NO_TOKEN = 3;
+}
+
+message AuthenticationRequestToken {
+    bytes token = 1;
+}
+
+message AuthenticationRequest {
+    AuthenticationRequestToken sessionInfo = 2;
+    AuthenticationLevel_E requestedLevel = 3;
+    repeated AuthenticationReason_E reasonsForAuth = 4;
+}
+
+message AuthenticationResponse {
+    AuthenticationLevel_E authenticationLevel = 1;
+    uint32 estimatedDistance = 2;
+    AuthenticationRejection_E authenticationRejection = 3;
+}
+
+// Stands in for VCSEC.FromVCSECMessage.
+message FromCar {
+    AuthenticationRequest authenticationRequest = 3;
+}
+
+// Stands in for VCSEC.UnsignedMessage.
+message Unsigned {
+    AuthenticationResponse authenticationResponse = 3;
+}
+
+// Stands in for VCSEC.SignedMessage as it was before sessions moved to RoutableMessage.
+message LegacySigned {
+    bytes token = 1;
+    bytes protobufMessageAsBytes = 2;
+    uint32 signatureType = 3;
+    bytes signature = 4;
+    bytes keyId = 5;
+    uint32 counter = 6;
+}
+
+// Stands in for VCSEC.ToVCSECMessage.
+message ToCar {
+    LegacySigned signedMessage = 1;
+}

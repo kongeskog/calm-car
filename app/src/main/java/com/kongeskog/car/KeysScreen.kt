@@ -32,6 +32,7 @@ import com.mudita.mmd.components.text_field.TextFieldMMD
 @Composable
 fun SettingsScreen(
     onBack: () -> Unit, onCar: () -> Unit, onTesla: () -> Unit, onBluetooth: () -> Unit, onCars: () -> Unit, onCost: () -> Unit,
+    onUnits: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize()) {
         AppBar("More", onBack)
@@ -40,8 +41,11 @@ fun SettingsScreen(
             Repo.car?.let { car -> car.odometerMiles?.let { Value(car.distance(it)) } }
         }
         // Says only whether there are credentials; the secret is never shown.
+        // The two ways of reaching the car. Either is enough, and with both, Bluetooth is tried first.
+        LineRow("Bluetooth", onClick = onBluetooth) { Value(if (Store.bluetoothAdded) "On" else "Not set") }
         LineRow("Tesla account", onClick = onTesla) { Value(if (Store.clientId.isNotBlank() && Store.hasSecret) "Set" else "Not set") }
-        if (!Repo.demo) {
+        // What only Tesla's servers can do: several cars, a bill, and a look at the car while the app is shut.
+        if (!Repo.demo && Store.clientId.isNotBlank()) {
             if (Store.carCount > 1) LineRow("Switch car", onClick = onCars) { Value("${Store.carCount} cars") }
             LineRow("Cost this month", onClick = onCost) { Value(Usage.text()) }
             SettingRow("Charge notifications", Store.chargeNotices) { on ->
@@ -49,9 +53,15 @@ fun SettingsScreen(
                 val car = Repo.car
                 if (on && car != null) ChargeWatch.follow(Store.app, car) else ChargeWatch.cancel(Store.app)
             }
-            LineRow("Use with no signal", onClick = onBluetooth) { Value(if (Store.bluetoothAdded) "On" else "Bluetooth") }
+        }
+        if (!Repo.unset) {
+            LineRow("Units", onClick = onUnits) {
+                val (miles, fahrenheit, _) = Repo.car?.let { Triple(it.miles, it.fahrenheit, it.psi) } ?: Repo.units()
+                Value("${if (miles) "mi" else "km"} · ${if (fahrenheit) "°F" else "°C"}")
+            }
             SettingRow("Vibrate when car responds", Store.buzz) { Store.saveBuzz(it) }
         }
+        SettingRow("Status bar", Store.statusBar) { Store.saveStatusBar(it) }
         LineRow("Version") { Value(BuildConfig.VERSION_NAME) }
         }
     }
@@ -90,6 +100,37 @@ fun KeysScreen(onBack: () -> Unit) {
                 Store.saveCredentials(id, secret.ifBlank { if (id.trim() == Store.clientId) Store.clientSecret else "" })
                 Repo.init()
                 Repo.resume()
+                onBack()
+            }
+        }
+    }
+}
+
+/** Where the car's VIN is typed, for a phone that reaches the car over Bluetooth with no Tesla account to ask. */
+@Composable
+fun VinScreen(onBack: () -> Unit) {
+    var typed by remember { mutableStateOf(Store.vin) }
+    val vin = tidyVin(typed)
+    Column(Modifier.fillMaxSize()) {
+        AppBar("VIN", onBack)
+        Column(Modifier.padding(16.dp)) {
+            TextMMD("VIN, 17 characters", style = MaterialTheme.typography.bodyLarge)
+            TextFieldMMD(
+                value = typed, onValueChange = { typed = it.uppercase() }, modifier = Modifier.fillMaxWidth(),
+                textStyle = MaterialTheme.typography.bodyLarge, singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false,
+                    keyboardType = KeyboardType.Password, imeAction = ImeAction.Done,
+                ),
+            )
+            Spacer(Modifier.height(12.dp))
+            TextMMD("On the car's screen: Controls, then Software.", style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(24.dp))
+            WideButton("Save", enabled = vin != null) {
+                if (vin != null && vin != Store.vin) {
+                    Store.chooseCar(vin)
+                    Repo.init()
+                }
                 onBack()
             }
         }

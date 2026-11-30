@@ -54,7 +54,12 @@ object Store {
         locationAllowed = prefs.getBoolean("location_allowed", false)
         chargeNotices = prefs.getBoolean("charge_notices", false)
         bluetoothCar = prefs.getString("bluetooth_car", "").orEmpty()
+        bluetoothAtLimit = prefs.getBoolean("bluetooth_at_limit", false)
         buzz = prefs.getBoolean("buzz", true)
+        statusBar = prefs.getBoolean("status_bar", false)
+        unitChoices = Unit3(choice("unit_miles"), choice("unit_fahrenheit"), choice("unit_psi"))
+        approach = prefs.getBoolean("approach", false)
+        approachReply = runCatching { Reply.valueOf(prefs.getString("approach_reply", "").orEmpty()) }.getOrDefault(Reply.SESSION)
         pairedState = prefs.getBoolean("paired", false)
         hasCommandKey = !secrets[COMMAND_KEY].isNullOrBlank()
         ready = true
@@ -158,6 +163,53 @@ object Store {
         prefs.edit().putString("bluetooth_car", bluetoothCar).apply()
     }
 
+    /** Whether the line at the foot of each page shows progress and the age of the reading, for finding faults. Problems show regardless. */
+    var statusBar by mutableStateOf(false)
+        private set
+
+    fun saveStatusBar(on: Boolean) {
+        statusBar = on
+        prefs.edit().putBoolean("status_bar", on).apply()
+    }
+
+    /** Whether the app stays connected to the car when near, so that a pulled handle unlocks it. */
+    var approach by mutableStateOf(false)
+        private set
+
+    fun saveApproach(on: Boolean) {
+        approach = on
+        prefs.edit().putBoolean("approach", on).apply()
+    }
+
+    /** How the car's request is answered. A choice only because the right way is not documented. */
+    var approachReply by mutableStateOf(Reply.SESSION)
+        private set
+
+    fun saveApproachReply(how: Reply) {
+        approachReply = how
+        prefs.edit().putString("approach_reply", how.name).apply()
+    }
+
+    @Synchronized
+    fun nextLegacyCounter(): Int {
+        val next = prefs.getInt("legacy_counter", 0) + 1
+        prefs.edit().putInt("legacy_counter", next).commit()
+        return next
+    }
+
+    /** The units chosen in the app: miles, Fahrenheit, psi. Null where nothing has been chosen yet. */
+    data class Unit3(val miles: Boolean? = null, val fahrenheit: Boolean? = null, val psi: Boolean? = null)
+
+    var unitChoices by mutableStateOf(Unit3())
+        private set
+
+    private fun choice(key: String) = if (prefs.contains(key)) prefs.getBoolean(key, true) else null
+
+    fun saveUnits(miles: Boolean, fahrenheit: Boolean, psi: Boolean) {
+        unitChoices = Unit3(miles, fahrenheit, psi)
+        prefs.edit().putBoolean("unit_miles", miles).putBoolean("unit_fahrenheit", fahrenheit).putBoolean("unit_psi", psi).apply()
+    }
+
     /** Whether the phone buzzes when a command is over. */
     var buzz by mutableStateOf(true)
         private set
@@ -204,7 +256,16 @@ object Store {
         get() = prefs.getInt("car_count", 1)
         set(v) = prefs.edit().putInt("car_count", v).apply()
 
-    /** Switches to another car on the account. What was known about the old one goes. */
+    /** Whether to leave Tesla's servers alone once the month's credit is nearly used, and reach the car by Bluetooth only. */
+    var bluetoothAtLimit by mutableStateOf(false)
+        private set
+
+    fun saveBluetoothAtLimit(on: Boolean) {
+        bluetoothAtLimit = on
+        prefs.edit().putBoolean("bluetooth_at_limit", on).apply()
+    }
+
+    /** Switches to another car: one on the account, or one whose VIN was typed. What was known about the old one goes. */
     fun chooseCar(vin: String) {
         pairedState = false
         prefs.edit().putString("vin", vin).seal(POSITION, "").remove("reading").remove("reading_at").remove("paired").commit()

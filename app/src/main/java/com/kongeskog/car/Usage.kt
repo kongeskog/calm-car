@@ -25,6 +25,9 @@ object Usage {
     /** Dollars spent this month, as far as this phone knows. */
     val spent get() = counts.entries.sumOf { it.key.price * it.value }
 
+    /** True once only the reserve is left: the point from which readings and wakes through Tesla stop. */
+    val nearLimit get() = spent >= BUDGET - RESERVE - 1e-9
+
     private fun month() = YearMonth.now().toString()
 
     /** Starts the count again when the month has turned. */

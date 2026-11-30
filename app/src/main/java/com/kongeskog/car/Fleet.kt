@@ -131,6 +131,7 @@ class Fleet(
                 // The position rides along in the same request, so it costs nothing extra.
                 val blocks = if (Store.locationAllowed) "$BLOCKS;location_data" else BLOCKS
                 val live = call("GET", "/api/1/vehicles/$vin/vehicle_data?endpoints=" + enc(blocks)).getJSONObject("response")
+                if (live.optString("vin").isBlank()) live.put("vin", vin)
                 seenOnline = nowSeconds()
                 return Reading(live, nowSeconds(), false)
             } catch (e: Asleep) {
@@ -149,6 +150,8 @@ class Fleet(
         }
         // Each block carries its own time in milliseconds; the reading is as old as its oldest block.
         val at = BLOCKS.split(';').mapNotNull { saved.optJSONObject(it)?.optLong("timestamp")?.takeIf { t -> t > 0 } }.minOrNull()
+        // Tesla's saved copy does not say whose it is. Everything that joins it to an earlier reading goes by the VIN.
+        saved.put("vin", vin)
         return Reading(saved, at?.div(1000) ?: throw Asleep(), true)
     }
 

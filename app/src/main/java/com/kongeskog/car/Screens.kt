@@ -69,7 +69,7 @@ import com.mudita.mmd.components.divider.HorizontalDividerMMD
 import com.mudita.mmd.components.text.TextMMD
 import kotlin.math.roundToInt
 
-enum class Page { CLIMATE, SEATS, KEEP, OVERHEAT, CHARGING, CONTROLS, MEDIA, LOCATION, CAR, SETTINGS, KEYS, BLUETOOTH, CARS, COST, ACCOUNT }
+enum class Page { CLIMATE, SEATS, KEEP, OVERHEAT, CHARGING, CONTROLS, MEDIA, LOCATION, CAR, SETTINGS, UNITS, VIN, KEYS, BLUETOOTH, CARS, COST, ACCOUNT }
 
 @Composable
 fun HomeScreen(open: (Page) -> Unit) {
@@ -78,17 +78,22 @@ fun HomeScreen(open: (Page) -> Unit) {
     val context = LocalContext.current
     Column(Modifier.fillMaxSize()) {
         AppBar(car?.name ?: "Car") {
-            if (!Repo.signedOut) IconButton(onClick = { Repo.refresh() }, enabled = idle) {
+            // Asking for an update is asking for the car as it is now, so a sleeping car is woken for it.
+            if (!Repo.signedOut && !Repo.unset) IconButton(onClick = { Repo.refresh(wake = Repo.asleep) }, enabled = idle) {
                 Icon(Icons.Outlined.Refresh, "Update")
             }
             IconButton(onClick = { open(Page.SETTINGS) }) { Icon(Icons.Outlined.Settings, "More") }
         }
         when {
-            Repo.signedOut -> Note(Login.status ?: "Not signed in", action = "Sign in") { Login.start(context) }
+            Repo.unset -> Welcome(onBluetooth = { open(Page.BLUETOOTH) }, onTesla = { open(Page.ACCOUNT) })
+            Repo.signedOut -> Note(Login.status ?: "Sign in to your Tesla account to see the car", action = "Sign in") { Login.start(context) }
+            // With Bluetooth alone there is nothing to read until this phone is a key on the car.
+            Repo.nearbyOnly && car == null && idle && (!Store.bluetoothAdded || !Bluetooth.granted(context)) ->
+                Note("Phone key not set up yet", action = "Continue setup") { open(Page.BLUETOOTH) }
             car == null -> when {
                 !idle -> Note(Repo.busy.orEmpty())
                 Repo.asleep -> Note("The car is asleep", action = "Wake") { Repo.refresh(wake = true) }
-                else -> Note(Repo.problem ?: "Nothing to show", action = "Try again") { Repo.refresh() }
+                else -> Note(Repo.problem ?: "Could not read the car", action = "Try again") { Repo.refresh() }
             }
             else -> {
                 Hero(car) { open(Page.CHARGING) }
@@ -103,8 +108,7 @@ fun HomeScreen(open: (Page) -> Unit) {
                     Value(Repo.position?.let { ago(it.at) }.orEmpty())
                 }
                 Spacer(Modifier.weight(1f))
-                // On a phone that is not set up, the demo's status line is the way in.
-                StatusLine { if (Repo.unset) SmallButton("Set up") { open(Page.ACCOUNT) } }
+                StatusLine()
             }
         }
     }
@@ -199,7 +203,7 @@ fun KeepScreen(onBack: () -> Unit) = CarScreen("Keep climate on", onBack) { car,
 fun OverheatScreen(onBack: () -> Unit) = CarScreen("Overheat protection", onBack) { car, _ ->
     Overheat.entries.forEach { mode -> ChoiceRow(mode.label, car.overheat == mode, Command.OverheatProtection(mode)) }
     if (car.overheatAt != null && car.overheat != Overheat.OFF) {
-        LineRow("Steps in at", bold = true)
+        LineRow("Turns on at", bold = true)
         OverheatAt.entries.forEach { at -> ChoiceRow(at.label, car.overheatAt == at, Command.OverheatFrom(at)) }
     }
 }
@@ -284,7 +288,11 @@ fun LocationScreen(onBack: () -> Unit) = CarScreen("Location", onBack) { car, id
     val context = LocalContext.current
     val position = Repo.position
     when {
-        !Repo.demo && !Store.locationAllowed -> LineRow("Not allowed yet") { SmallButton("Sign in", idle) { Login.start(context) } }
+        // Tesla shares the position only if that was ticked when signing in. Bluetooth needs no such leave.
+        !Repo.demo && !Repo.nearbyOnly && !Store.locationAllowed ->
+            Guide("", "Location is not shared", "Tesla only shares where the car is if you allow it when signing in. Sign in again and tick the location box.") {
+                WideButton("Sign in again", enabled = idle) { Login.start(context) }
+            }
         position == null -> LineRow("No position yet") { SmallButton("Update", idle) { Repo.refresh(wake = Repo.asleep) } }
         else -> {
             LineRow("Seen ${ago(position.at)}", bold = true) { SmallButton("Update", idle) { Repo.refresh(wake = Repo.asleep) } }
@@ -327,54 +335,93 @@ fun MediaScreen(onBack: () -> Unit) = CarScreen("Media", onBack) { car, idle ->
 }
 
 /**
- * Experimental: locks and trunks straight over Bluetooth, for when there is no signal. Adding the phone's
+ * The car straight over Bluetooth, for when there is no signal or no Tesla account. Adding the phone's
  * key takes a key card: ask the car here, tap the card on the console, then check.
  */
 @Composable
-fun BluetoothScreen(onBack: () -> Unit) {
+fun BluetoothScreen(onBack: () -> Unit, onVin: () -> Unit) {
     val context = LocalContext.current
+    // With a Tesla account the car is the one chosen there. Without one, its VIN is typed here.
+    val typed = Store.clientId.isBlank()
+    val vin = Store.vin
     val idle = Repo.busy == null
     var allowed by remember { mutableStateOf(Bluetooth.granted(context)) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { allowed = Bluetooth.granted(context) }
-    @Composable
-    fun near(label: String, command: Command) =
-        SmallButton(label, idle, busy = Repo.pending == command) { Repo.runNearby(command) }
+    var always by remember { mutableStateOf(PhoneKeyService.always(context)) }
+    val askAlways = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        always = PhoneKeyService.always(context)
+        PhoneKeyService.sync(context)
+    }
+    // Setting up is a short sequence, shown one step at a time; a Tesla account already supplies the car.
+    val steps = if (typed) 3 else 2
+    fun step(n: Int) = "Step ${n + steps - 3} of $steps"
     Column(Modifier.fillMaxSize()) {
-        AppBar("Bluetooth", onBack)
-        LineRow("Works with no signal", bold = true) { Value("Experimental") }
+        AppBar(if (Store.bluetoothAdded) "Bluetooth" else "Set up Bluetooth", onBack)
         when {
-            !allowed -> LineRow("Permission") { SmallButton("Allow", idle) { ask.launch(Bluetooth.PERMISSIONS) } }
-            !Store.bluetoothAdded -> {
-                // Making this phone a key, once, sitting in the car. The key card tap is the owner's say-so.
-                LineRow("1  Sit in the car")
-                LineRow("2  Offer this phone as a key") {
-                    SmallButton("Offer", idle) {
-                        Repo.nearby("Offering the key to the car") {
-                            Bluetooth.requestKey(Store.app, Store.vin)
-                            Repo.report("Offered. Now tap a key card on the console.")
-                        }
+            vin.isBlank() && !typed -> Guide("", "Sign in first", "Sign in to your Tesla account once, so the app knows which car is yours. Then come back here.") {}
+            vin.isBlank() -> Guide(step(1), "Which car", "Enter the car's VIN. You can find it on the car's screen under Controls, then Software.") {
+                WideButton("Enter VIN", onClick = onVin)
+            }
+            !allowed -> Guide(
+                step(2), "Allow Bluetooth",
+                "Android also asks for location, because seeing nearby Bluetooth devices can reveal where you are. Car never reads this phone's position.",
+            ) {
+                WideButton("Allow", enabled = idle) { ask.launch(Bluetooth.PERMISSIONS) }
+            }
+            !Store.bluetoothAdded -> Guide(
+                step(3), "Add this phone as a key",
+                "Sit in the car with a key card.\n\n1. Tap Send request.\n2. Tap the key card on the console, behind the cup holders.\n3. Tap Check.",
+            ) {
+                // The key card tap is the owner's say-so: the car adds no key without it.
+                WideButton("Send request", enabled = idle) {
+                    Repo.nearby("Sending the request") {
+                        Bluetooth.requestKey(Store.app, Store.vin)
+                        Repo.report("Request sent. Tap a key card on the console, then Check.")
                     }
                 }
-                LineRow("3  Tap a key card on the console")
-                LineRow("4  See if the car took it") {
-                    SmallButton("Check", idle) {
-                        Repo.nearby("Asking the car") {
-                            if (!Bluetooth.added(Store.app, Store.vin)) throw CarError("Not yet. Tap the key card, then Check.")
-                            Store.saveBluetoothAdded(true)
-                        }
+                Spacer(Modifier.height(12.dp))
+                WideButton("Check", enabled = idle) {
+                    Repo.nearby("Asking the car") {
+                        if (!Bluetooth.added(Store.app, Store.vin)) throw CarError("Not added yet. Tap the key card on the console, then Check.")
+                        Store.saveBluetoothAdded(true)
+                        Repo.keyAdded()
                     }
+                }
+                if (typed) {
+                    Spacer(Modifier.height(12.dp))
+                    WideButton("Change VIN", enabled = idle, onClick = onVin)
                 }
             }
             else -> {
-                LineRow("Doors", icon = Icons.Outlined.Lock) {
-                    near("Lock", Command.Lock)
-                    Spacer(Modifier.width(8.dp))
-                    near("Unlock", Command.Unlock)
+                LineRow("Phone key on the car") {
+                    SmallButton("Forget", idle) {
+                        Store.saveBluetoothAdded(false)
+                        PhoneKeyService.sync(context)
+                    }
                 }
-                LineRow("Trunk", icon = Icons.Outlined.Luggage) { near("Open", Command.Trunk) }
-                LineRow("Frunk", icon = Icons.Outlined.Inventory2) { near("Open", Command.Frunk) }
-                LineRow("Drive", icon = Icons.Outlined.Key) { near("Start", Command.Start) }
-                LineRow("This phone is a key") { SmallButton("Forget", idle) { Store.saveBluetoothAdded(false) } }
+                if (typed) LineRow("VIN", onClick = onVin) { Value("…${vin.takeLast(6)}") }
+                // Stay connected when near, so the car unlocks when a handle is pulled, as with Tesla's own app.
+                SettingRow("Unlock on approach", Store.approach) {
+                    Store.saveApproach(it)
+                    PhoneKeyService.sync(context)
+                }
+                // Android only lets a service that came up at boot find the car if location is allowed all the time.
+                if (Store.approach && !always) LineRow("Also right after a restart") {
+                    SmallButton("Allow") { askAlways.launch(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION) }
+                }
+                // For finding out how the car wants to be answered, which nobody has written down.
+                if (Store.statusBar && Store.approach) {
+                    LineRow("Answer the car with") {
+                        SmallButton(Store.approachReply.label) {
+                            Store.saveApproachReply(Reply.entries[(Store.approachReply.ordinal + 1) % Reply.entries.size])
+                        }
+                    }
+                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+                        Approach.recent.takeLast(12).reversed().forEach {
+                            TextMMD(it, style = MaterialTheme.typography.bodySmall, maxLines = 4)
+                        }
+                    }
+                }
             }
         }
         Spacer(Modifier.weight(1f))
@@ -425,6 +472,12 @@ fun CostScreen(onBack: () -> Unit) {
         LineRow("Total", bold = true) { Value(Usage.text()) }
         LineRow("Readings and wakes stop at") { Value("$%.0f".format(Usage.BUDGET - 1)) }
         LineRow("Commands stop at") { Value("$%.0f".format(Usage.BUDGET)) }
+        // From the same point on, leave Tesla alone altogether and use Bluetooth until the month turns.
+        if (Store.bluetoothAdded) SettingRow("Bluetooth only from $%.0f".format(Usage.BUDGET - 1), Store.bluetoothAtLimit) {
+            Store.saveBluetoothAtLimit(it)
+            Repo.resume()
+        }
+        if (Repo.sparing) LineRow("Bluetooth only until next month", bold = true)
     }
 }
 
@@ -440,17 +493,50 @@ fun AccountScreen(onBack: () -> Unit, onKeys: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         AppBar("Tesla account", onBack)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            // The one part of the app that cannot be done on the phone alone, so it says so before anything else.
+            if (Store.clientId.isBlank()) Guide(
+                "", "Set up on a computer first",
+                "A Tesla account lets the app reach the car from anywhere. Tesla requires a free developer app and a one-time setup from a computer.\n\nThe steps are at github.com/kongeskog/calm-car",
+            ) {}
             LineRow("Client ID and secret", onClick = onKeys) { Value(if (Store.clientId.isNotBlank() && Store.hasSecret) "Set" else "Not set") }
-            if (!Repo.demo) {
-                LineRow("Command key") { Value(if (Store.hasCommandKey) "On this phone" else "Missing") }
+            if (!Repo.demo && Store.clientId.isNotBlank()) {
+                LineRow("Internet key") { Value(if (Store.hasCommandKey) "On this phone" else "Missing") }
                 if (Repo.signedOut) LineRow("Sign-in") { SmallButton("Sign in", idle) { Login.start(context) } }
                 else LineRow("Sign-in") { SmallButton("Sign out", idle) { Repo.signOut() } }
                 if (!Repo.signedOut) {
-                    LineRow(if (Store.paired) "Key on the car" else "Key not seen on the car") { SmallButton("Check", idle) { Repo.checkPaired() } }
+                    LineRow(if (Store.paired) "Internet key on the car" else "Internet key not on the car") { SmallButton("Check", idle) { Repo.checkPaired() } }
                     LineRow("Location") { Value(if (Store.locationAllowed) "Allowed" else "Not allowed") }
                 }
             }
         }
         StatusLine()
+    }
+}
+
+/** What a phone that is not set up shows: the two ways to reach the car, and what each one takes. */
+@Composable
+fun Welcome(onBluetooth: () -> Unit, onTesla: () -> Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        TextMMD("Connect your Tesla", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(8.dp))
+        TextMMD("Choose how this phone reaches the car. You can add the other one later.", style = MaterialTheme.typography.bodyLarge)
+        Spacer(Modifier.height(24.dp))
+        OptionCard("Bluetooth", "Works near the car. No account, no cost. You need a key card and a few minutes in the car.", onBluetooth)
+        Spacer(Modifier.height(16.dp))
+        OptionCard("Tesla account", "Works from anywhere. Needs a one-time setup on a computer.", onTesla)
+    }
+}
+
+/** Miles or kilometres, Fahrenheit or Celsius, psi or bar. Each row shows what is in force; tapping it changes it. */
+@Composable
+fun UnitsScreen(onBack: () -> Unit) {
+    // Read from the car on screen where there is one, so the page always agrees with the rest of the app.
+    val car = Repo.car
+    val (miles, fahrenheit, psi) = if (car != null) Triple(car.miles, car.fahrenheit, car.psi) else Repo.units()
+    Column(Modifier.fillMaxSize()) {
+        AppBar("Units", onBack)
+        LineRow("Distance") { SmallButton(if (miles) "Miles" else "Kilometres") { Repo.chooseUnits(!miles, fahrenheit, psi) } }
+        LineRow("Temperature") { SmallButton(if (fahrenheit) "°F" else "°C") { Repo.chooseUnits(miles, !fahrenheit, psi) } }
+        LineRow("Tire pressure") { SmallButton(if (psi) "psi" else "bar") { Repo.chooseUnits(miles, fahrenheit, !psi) } }
     }
 }

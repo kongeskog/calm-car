@@ -2,6 +2,8 @@ package com.kongeskog.car
 
 import com.google.protobuf.ByteString
 import com.tesla.generated.keys.Keys
+import com.kongeskog.car.passive.Passive
+import com.tesla.generated.universalmessage.UniversalMessage.RoutableMessage
 import com.tesla.generated.vcsec.Vcsec
 import java.security.MessageDigest
 
@@ -95,3 +97,80 @@ fun readBleAnswer(reply: ByteArray): BleAnswer {
         else -> BleAnswer.MORE
     }
 }
+
+/*
+ * Unlock on approach. None of this is in Tesla's published protocol: the messages are in passive.proto,
+ * with where they come from, and how the answer has to be wrapped is not written down anywhere. So there
+ * are several ways of answering here, to be tried against the car.
+ */
+
+/**
+ * Whether [frame] is an answer to something the app asked: a routable message addressed back to a request.
+ * Everything else is the car talking unprompted, which is how it asks a phone key to prove it is there.
+ */
+fun isAnswer(frame: ByteArray): Boolean {
+    val m = runCatching { RoutableMessage.parseFrom(frame) }.getOrNull() ?: return false
+    return m.hasFromDestination() && !m.toDestination.routingAddress.isEmpty
+}
+
+/** The car's request for the phone key to authenticate, if [frame] is one, bare or inside a routable message. */
+fun readPassive(frame: ByteArray): Passive.AuthenticationRequest? {
+    fun from(bytes: ByteArray) = runCatching { Passive.FromCar.parseFrom(bytes) }.getOrNull()
+        ?.takeIf { it.hasAuthenticationRequest() }?.authenticationRequest
+    from(frame)?.let { return it }
+    val routed = runCatching { RoutableMessage.parseFrom(frame) }.getOrNull() ?: return null
+    if (routed.protobufMessageAsBytes.isEmpty) return null
+    return from(routed.protobufMessageAsBytes.toByteArray())
+}
+
+/**
+ * The car's own news of its locks and doors, if [frame] is that. A connected phone key is told whenever
+ * they change, in a routable message addressed to nobody in particular.
+ */
+fun readStatus(frame: ByteArray): Vcsec.VehicleStatus? {
+    val routed = runCatching { RoutableMessage.parseFrom(frame) }.getOrNull() ?: return null
+    if (!routed.hasFromDestination() || routed.protobufMessageAsBytes.isEmpty) return null
+    return runCatching { Vcsec.FromVCSECMessage.parseFrom(routed.protobufMessageAsBytes) }.getOrNull()
+        ?.takeIf { it.hasVehicleStatus() }?.vehicleStatus
+}
+
+/** The ways of answering the car that are worth trying. [label] is for the page that chooses between them. */
+enum class Reply(val label: String) {
+    /** Like any command: inside the session, encrypted, in a routable message. */
+    SESSION("Session"),
+
+    /** The older wrapping, with the car's token passed back and the counter as the nonce. */
+    LEGACY("Legacy"),
+
+    /** The older wrapping, with the counter and the car's token together as the nonce. */
+    LEGACY_TOKEN("Legacy+token"),
+
+    /** Record what the car says and answer nothing. */
+    LISTEN("Listen only"),
+}
+
+/** What the phone says back: yes, to the level the car asked for and no further. */
+fun passiveAnswer(request: Passive.AuthenticationRequest): ByteArray = Passive.Unsigned.newBuilder()
+    .setAuthenticationResponse(Passive.AuthenticationResponse.newBuilder().setAuthenticationLevel(request.requestedLevel))
+    .build().toByteArray()
+
+/** [passiveAnswer] in the older wrapping. [seal] encrypts with the session key and returns ciphertext then tag. */
+fun legacyReply(
+    request: Passive.AuthenticationRequest, publicKey: ByteArray, counter: Int, withToken: Boolean,
+    seal: (nonce: ByteArray, plain: ByteArray) -> ByteArray,
+): ByteArray {
+    val plain = passiveAnswer(request)
+    val token = request.sessionInfo.token
+    val count = byteArrayOf((counter ushr 24).toByte(), (counter ushr 16).toByte(), (counter ushr 8).toByte(), counter.toByte())
+    val sealed = seal(if (withToken) count + token.toByteArray() else count, plain)
+    val signed = Passive.LegacySigned.newBuilder()
+        .setToken(token)
+        .setProtobufMessageAsBytes(ByteString.copyFrom(sealed, 0, plain.size))
+        .setSignatureType(3) // SIGNATURE_TYPE_AES_GCM_TOKEN
+        .setSignature(ByteString.copyFrom(sealed, plain.size, sealed.size - plain.size))
+        .setKeyId(ByteString.copyFrom(MessageDigest.getInstance("SHA-1").digest(publicKey), 0, 4))
+        .setCounter(counter)
+    return Passive.ToCar.newBuilder().setSignedMessage(signed).build().toByteArray()
+}
+
+fun ByteArray.hexString() = joinToString("") { "%02x".format(it) }

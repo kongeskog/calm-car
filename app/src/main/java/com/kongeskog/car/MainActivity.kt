@@ -39,6 +39,7 @@ class MainActivity : ComponentActivity() {
         resumed = true
         // The car is read when the app comes to the front and when asked, never on a timer.
         Repo.resume()
+        PhoneKeyService.sync(this)
     }
 
     override fun onPause() {
@@ -67,10 +68,12 @@ private fun App() {
             Page.MEDIA -> MediaScreen(::pop)
             Page.CAR -> AboutCarScreen(::pop)
             Page.LOCATION -> LocationScreen(::pop)
-            Page.SETTINGS -> SettingsScreen(::pop, onCar = { open(Page.CAR) }, onTesla = { open(Page.ACCOUNT) }, onBluetooth = { open(Page.BLUETOOTH) }, onCars = { open(Page.CARS) }, onCost = { open(Page.COST) })
+            Page.SETTINGS -> SettingsScreen(::pop, onCar = { open(Page.CAR) }, onTesla = { open(Page.ACCOUNT) }, onBluetooth = { open(Page.BLUETOOTH) }, onCars = { open(Page.CARS) }, onCost = { open(Page.COST) }, onUnits = { open(Page.UNITS) })
+            Page.UNITS -> UnitsScreen(::pop)
+            Page.VIN -> VinScreen(::pop)
             Page.COST -> CostScreen(::pop)
             Page.CARS -> CarsScreen(::pop)
-            Page.BLUETOOTH -> BluetoothScreen(::pop)
+            Page.BLUETOOTH -> BluetoothScreen(::pop, onVin = { open(Page.VIN) })
             Page.KEYS -> KeysScreen(::pop)
             Page.ACCOUNT -> AccountScreen(::pop, onKeys = { open(Page.KEYS) })
             null -> HomeScreen(open)
