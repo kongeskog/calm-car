@@ -274,3 +274,32 @@ class BluetoothTest {
         assertEquals("The car's reply made no sense. It may still have acted.", org.junit.Assert.assertThrows(CarError::class.java) { readBleAnswer(byteArrayOf(-1, -1, -1)) }.message)
     }
 }
+
+class ScheduleTest {
+    /** The schedule goes out as Tesla's own message, with the days mask, the time in minutes and the place. */
+    @Test fun aWarmingScheduleIsEncoded() {
+        val sent = Command.Plan(Timed.WARM, Schedule(1700000000, 7 * 60 + 30, Schedule.WEEKDAYS, true), 48.8584, 2.2945).encode()
+        val s = com.tesla.generated.carserver.server.CarServer.Action.parseFrom(sent.payload).vehicleAction.addPreconditionScheduleAction
+        assertEquals(1700000000L, s.id)
+        assertEquals(450, s.preconditionTime)
+        assertEquals(62, s.daysOfWeek)
+        assertTrue(s.enabled)
+        assertEquals(48.8584f, s.latitude, 0f)
+    }
+
+    @Test fun aChargingScheduleStartsAtTheTime() {
+        val sent = Command.Plan(Timed.CHARGE, Schedule(5, 23 * 60, Schedule.EVERY_DAY, false), 48.8584, 2.2945).encode()
+        val s = com.tesla.generated.carserver.server.CarServer.Action.parseFrom(sent.payload).vehicleAction.addChargeScheduleAction
+        assertTrue(s.startEnabled)
+        assertEquals(1380, s.startTime)
+        assertEquals(127, s.daysOfWeek)
+        assertEquals(false, s.enabled)
+    }
+
+    @Test fun onlyValueSettingCommandsMayBeRepeated() {
+        assertTrue(Command.Climate(true).repeatable)
+        assertTrue(Command.ChargeLimit(80).repeatable)
+        assertEquals(false, Command.MediaToggle.repeatable)
+        assertEquals(false, Command.Trunk.repeatable)
+    }
+}

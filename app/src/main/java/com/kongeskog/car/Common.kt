@@ -109,6 +109,13 @@ fun CarState.clock(epochSeconds: Long): String = java.time.format.DateTimeFormat
     .ofPattern(if (clock24) "H:mm" else "h:mm a", java.util.Locale.US)
     .format(java.time.Instant.ofEpochSecond(epochSeconds).atZone(java.time.ZoneId.systemDefault()))
 
+/** A time of day given as minutes after midnight, in the 12 or 24 hour form the car is set to. */
+fun CarState.timeOfDay(minutes: Int): String {
+    val h = minutes / 60 % 24
+    val m = "%02d".format(minutes % 60)
+    return if (clock24) "$h:$m" else "${if (h % 12 == 0) 12 else h % 12}:$m ${if (h < 12) "AM" else "PM"}"
+}
+
 fun duration(minutes: Int) = if (minutes >= 60) "${minutes / 60}h ${minutes % 60}m" else "${minutes}m"
 
 fun CarState.chargingText(): String = when (charging) {

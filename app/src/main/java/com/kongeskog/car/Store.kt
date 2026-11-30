@@ -203,6 +203,20 @@ object Store {
         prefs.edit().putBoolean("unit_miles", miles).putBoolean("unit_fahrenheit", fahrenheit).putBoolean("unit_psi", psi).apply()
     }
 
+    /** The schedule of [kind] as last set from this phone, for the car now shown. The car's own list is not read. */
+    fun schedule(kind: Timed): Schedule? = try {
+        prefs.getString("schedule_${kind.name}_$vin", null)?.let { JSONObject(it) }?.let {
+            Schedule(it.getLong("id"), it.getInt("minutes"), it.getInt("days"), it.getBoolean("enabled"))
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    fun saveSchedule(kind: Timed, s: Schedule) {
+        val o = JSONObject().put("id", s.id).put("minutes", s.minutes).put("days", s.days).put("enabled", s.enabled)
+        prefs.edit().putString("schedule_${kind.name}_$vin", o.toString()).apply()
+    }
+
     /** Whether the phone buzzes when a command is over. */
     var buzz by mutableStateOf(true)
         private set

@@ -59,6 +59,7 @@ class Demo : CarLink {
             Command.Frunk -> vehicle.put("ft", 1)
             is Command.Windows -> listOf("fd_window", "fp_window", "rd_window", "rp_window").forEach { vehicle.put(it, if (command.vent) 1 else 0) }
             is Command.Sentry -> vehicle.put("sentry_mode", command.on)
+            is Command.Plan -> {}
             Command.InstallUpdate -> vehicle.getJSONObject("software_update").put("status", "installing")
             Command.Flash, Command.Honk, Command.Start -> {}
         }

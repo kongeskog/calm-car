@@ -111,10 +111,28 @@ fun Command.encode(): Encoded = when (this) {
     }
     Command.Flash -> action { setVehicleControlFlashLightsAction(CarServer.VehicleControlFlashLightsAction.getDefaultInstance()) }
     Command.Honk -> action { setVehicleControlHonkHornAction(CarServer.VehicleControlHonkHornAction.getDefaultInstance()) }
+    is Command.Plan -> action {
+        // Tesla ties a schedule to a place, so that it only applies where the car is parked when it is set.
+        when (kind) {
+            Timed.WARM -> setAddPreconditionScheduleAction(
+                Common.PreconditionSchedule.newBuilder().setId(schedule.id).setName(SCHEDULE_NAME).setDaysOfWeek(schedule.days)
+                    .setPreconditionTime(schedule.minutes).setEnabled(schedule.enabled)
+                    .setLatitude(latitude.toFloat()).setLongitude(longitude.toFloat()),
+            )
+            Timed.CHARGE -> setAddChargeScheduleAction(
+                Common.ChargeSchedule.newBuilder().setId(schedule.id).setName(SCHEDULE_NAME).setDaysOfWeek(schedule.days)
+                    .setStartEnabled(true).setStartTime(schedule.minutes).setEnabled(schedule.enabled)
+                    .setLatitude(latitude.toFloat()).setLongitude(longitude.toFloat()),
+            )
+        }
+    }
     Command.InstallUpdate -> action {
         setVehicleControlScheduleSoftwareUpdateAction(CarServer.VehicleControlScheduleSoftwareUpdateAction.getDefaultInstance())
     }
 }
+
+/** What the app's schedules are called in the car's own list. */
+private const val SCHEDULE_NAME = "Car app"
 
 /** Checks the car's own answer to a command. An empty answer means it was done. */
 fun checkReply(domain: Domain, reply: ByteArray) {

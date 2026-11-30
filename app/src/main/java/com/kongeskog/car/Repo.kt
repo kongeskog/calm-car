@@ -391,6 +391,29 @@ object Repo {
         }
     }
 
+    /**
+     * Sets the app's schedule of [kind] in the car and remembers it. The car ties a schedule to a place, so it
+     * needs to be known where the car is; that is the only thing a position is ever sent anywhere for, and it
+     * goes to the car itself.
+     */
+    fun plan(kind: Timed, schedule: Schedule) {
+        val at = position
+        if (at == null) {
+            report("Open Location and update it first: the car ties a schedule to where it is parked")
+            return
+        }
+        val command = Command.Plan(kind, schedule, at.latitude, at.longitude)
+        attempt("Sending to the car", command) {
+            Usage.commanding = true
+            try {
+                carryOut(command)
+                if (!demo) Store.saveSchedule(kind, schedule)
+            } finally {
+                Usage.commanding = false
+            }
+        }
+    }
+
     /** Puts a message in the status line. */
     fun report(message: String) {
         problem = message

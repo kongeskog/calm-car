@@ -255,6 +255,9 @@ sealed interface Command {
 
     /** Lets the car be driven without a key for two minutes. */
     data object Start : Command
+
+    /** Sets, or replaces, the app's one schedule of [kind] in the car. */
+    data class Plan(val kind: Timed, val schedule: Schedule, val latitude: Double, val longitude: Double) : Command
     data object InstallUpdate : Command
 }
 
@@ -264,6 +267,20 @@ sealed interface Command {
  */
 val Command.repeatable
     get() = this != Command.MediaToggle && this != Command.MediaNext && this != Command.MediaPrevious && this != Command.Trunk
+
+/** The two things the car can be told to do at a set time. */
+enum class Timed(val label: String) { WARM("Warm the car"), CHARGE("Start charging") }
+
+/**
+ * A time of day for the car to do something, as the app sets it. [id] is the schedule's name in the car,
+ * which is how setting it again replaces it. [days] is Tesla's mask: Sunday is 1, Monday 2, up to Saturday 64.
+ */
+data class Schedule(val id: Long, val minutes: Int, val days: Int, val enabled: Boolean) {
+    companion object {
+        const val EVERY_DAY = 127
+        const val WEEKDAYS = 62
+    }
+}
 
 /** What the car should look like once [c] has gone through, shown until the next real reading. */
 fun CarState.after(c: Command): CarState = when (c) {
@@ -290,6 +307,7 @@ fun CarState.after(c: Command): CarState = when (c) {
     is Command.Sentry -> copy(sentry = c.on)
     Command.InstallUpdate -> copy(updateReady = false)
     Command.Flash, Command.Honk, Command.Start -> this
+    is Command.Plan -> this
 }
 
 /**
