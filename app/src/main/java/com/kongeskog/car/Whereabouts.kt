@@ -38,16 +38,25 @@ object Whereabouts {
         if (found != null && (here?.let { found.elapsedRealtimeNanos >= it.elapsedRealtimeNanos } != false)) here = found
     }
 
+    private var pending: android.os.CancellationSignal? = null
+
     @SuppressLint("MissingPermission")
     fun look(context: Context) {
         if (!allowed(context)) return
         val locations = context.getSystemService(LocationManager::class.java) ?: return
+        stop()
+        val signal = android.os.CancellationSignal().also { pending = it }
         runCatching {
             locations.getProviders(true).forEach { take(locations.getLastKnownLocation(it)) }
             for (provider in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
-                if (locations.isProviderEnabled(provider)) locations.getCurrentLocation(provider, null, context.mainExecutor, ::take)
+                if (locations.isProviderEnabled(provider)) locations.getCurrentLocation(provider, signal, context.mainExecutor, ::take)
             }
         }
+    }
+
+    fun stop() {
+        pending?.cancel()
+        pending = null
     }
 
     /** True when the phone's own position is old enough that a distance from it is only roughly right. */

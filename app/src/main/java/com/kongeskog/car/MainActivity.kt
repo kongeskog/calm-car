@@ -63,6 +63,7 @@ class MainActivity : ComponentActivity() {
         super.onPause()
         resumed = false
         Repo.onScreen(false)
+        Whereabouts.stop()
     }
 }
 
@@ -71,7 +72,7 @@ private fun App() {
     val stack = remember { mutableStateListOf<Page>() }
     var quickControlsSlot by remember { mutableStateOf<Int?>(null) }
     fun pop() {
-        stack.removeAt(stack.lastIndex)
+        if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex)
     }
     val open: (Page) -> Unit = { stack.add(it) }
     val openQuickControls: (Int?) -> Unit = { slot ->

@@ -15,6 +15,7 @@ import kotlinx.coroutines.launch
 /** The one car the app shows, and everything in progress on it. All state changes happen on the main thread. */
 object Repo {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var working: kotlinx.coroutines.Job? = null
     private var looking: kotlinx.coroutines.Job? = null
     private lateinit var link: CarLink
 
@@ -118,6 +119,12 @@ object Repo {
 
     /** Also called when the credentials or the car change in settings. */
     fun init(forceDemo: Boolean = forced) {
+        working?.cancel()
+        confirming?.cancel()
+        looking?.cancel()
+        placing?.cancel()
+        busy = null
+        pending = null
         forced = forceDemo
         Usage.init()
         pick()
@@ -241,7 +248,7 @@ object Repo {
             while (true) {
                 delay(GLANCE_MS)
                 val vin = Store.vin
-                if (demo || unset || busy != null || !Store.bluetoothAdded || !Bluetooth.connected(vin)) continue
+                if (demo || unset || busy != null || !Store.bluetoothAdded || !Bluetooth.pinned(vin)) continue
                 val before = settled
                 try {
                     val r = Nearby(Store.app).state(vin, whole = false)
@@ -310,7 +317,7 @@ object Repo {
         busy = label
         pending = command
         problem = null
-        scope.launch {
+        working = scope.launch {
             // A command ends in a buzz either way; readings are silent.
             var failed = true
             try {

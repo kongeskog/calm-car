@@ -86,7 +86,7 @@ internal class BleLink(
             // The size can be renegotiated later; the services are only looked up once.
             if (!discovering) {
                 discovering = true
-                g.discoverServices()
+                if (!g.discoverServices()) ready.completeExceptionally(Unsteady("Could not connect to the car"))
             }
         }
 
@@ -188,6 +188,7 @@ internal class BleLink(
             ?: throw CarError(if (scanFailed) "The phone would not scan. Wait a minute and try again." else "The car is not in Bluetooth range")
         if (full) throw CarError("The car has no free Bluetooth connection just now")
         gatt = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
+            ?: throw Unsteady("Could not connect to the car")
         withTimeoutOrNull(CONNECT_MS) { ready.await() } ?: throw Unsteady("Could not connect to the car")
     }
 
@@ -211,9 +212,14 @@ internal class BleLink(
 
     fun close() {
         alive = false
+        ready.completeExceptionally(Dropped())
+        wrote?.complete(false)
+        incoming.close()
         unprompted.close()
-        runCatching { gatt?.disconnect() }
-        runCatching { gatt?.close() }
+        val g = gatt
+        gatt = null
+        runCatching { g?.disconnect() }
+        runCatching { g?.close() }
     }
 
     private companion object {

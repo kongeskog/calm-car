@@ -21,7 +21,7 @@ object Store {
     /** The application, for the few things that need one outside a screen. */
     lateinit var app: Context
         private set
-    private val secrets = HashMap<String, String>()
+    private val secrets = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     private const val REFRESH = "refresh"
     private const val ACCESS = "access"

@@ -125,13 +125,15 @@ internal fun visibleCarLayers(s: CarVisualSpec): List<String> = buildList {
     if (s.headlightsOn) add("headlights_on")
 }
 
+private val COMPILED_MODEL3_LAYERS by lazy { MODEL3_LAYERS.mapValues { compile(it.value) } }
+
 @Composable
 fun Model3CarVisual(
     spec: CarVisualSpec,
     modifier: Modifier = Modifier,
     outlineOnly: Boolean = true,
 ) {
-    val compiled = remember { MODEL3_LAYERS.mapValues { compile(it.value) } }
+    val compiled = COMPILED_MODEL3_LAYERS
     val active = remember(spec) { visibleCarLayers(spec) }
     Canvas(modifier.fillMaxWidth().aspectRatio(CAR_VIEW_W / CAR_VIEW_H)) {
         val scale = minOf(size.width / CAR_VIEW_W, size.height / CAR_VIEW_H)

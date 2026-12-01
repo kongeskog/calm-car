@@ -16,10 +16,16 @@ import javax.crypto.spec.GCMParameterSpec
  */
 object Vault {
     private const val ALIAS = "car-vault"
+    @Volatile private var cached: SecretKey? = null
 
+    @Synchronized
     private fun key(): SecretKey {
+        cached?.let { return it }
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (store.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        (store.getKey(ALIAS, null) as? SecretKey)?.let {
+            cached = it
+            return it
+        }
         return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
             init(
                 KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
@@ -27,7 +33,7 @@ object Vault {
                     .setKeySize(256).build(),
             )
             generateKey()
-        }
+        }.also { cached = it }
     }
 
     fun seal(plain: String): String {

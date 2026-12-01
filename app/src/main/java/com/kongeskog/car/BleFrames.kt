@@ -23,16 +23,17 @@ fun bleChunks(message: ByteArray, block: Int): List<ByteArray> {
     return framed.asList().chunked(block.coerceAtLeast(1)).map { it.toByteArray() }
 }
 
-/** Puts incoming pieces back together into whole messages. [now] is a clock in milliseconds. */
-class BleFrames(private val now: () -> Long = System::currentTimeMillis) {
+/** Puts incoming pieces back together into whole messages. [now] is a monotonic clock in milliseconds. */
+class BleFrames(private val now: () -> Long = { System.nanoTime() / 1_000_000 }) {
     private var buffer = ByteArray(0)
     private var last = 0L
 
     /** Takes one piece as it arrives and returns every message it completes. */
     fun take(piece: ByteArray): List<ByteArray> {
         // A long silence means the rest of an unfinished message is never coming.
-        if (now() - last > STALE_MS) buffer = ByteArray(0)
-        last = now()
+        val t = now()
+        if (buffer.isNotEmpty() && t - last > STALE_MS) buffer = ByteArray(0)
+        last = t
         buffer += piece
         val whole = ArrayList<ByteArray>()
         while (buffer.size >= 2) {

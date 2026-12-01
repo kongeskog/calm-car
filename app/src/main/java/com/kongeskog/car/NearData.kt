@@ -6,7 +6,12 @@ import com.tesla.generated.vcsec.Vcsec
 import org.json.JSONObject
 
 /** A float as the number it was meant to be: 21.5, not 21.5 with the noise of a wider type after it. */
-private fun Float.plain() = toString().toDouble()
+private fun Float.plain(): Double? = if (isFinite()) toString().toDouble() else null
+
+private fun JSONObject.putPlain(key: String, value: Float): JSONObject {
+    value.plain()?.let { put(key, it) }
+    return this
+}
 
 private fun JSONObject.child(name: String) = optJSONObject(name) ?: JSONObject().also { put(name, it) }
 
@@ -28,7 +33,7 @@ fun nearJson(vin: String, status: Vcsec.VehicleStatus?, data: Vehicle.VehicleDat
         val c = data.chargeState
         val j = JSONObject()
         if (c.hasBatteryLevel()) j.put("battery_level", c.batteryLevel)
-        if (c.hasBatteryRange()) j.put("battery_range", c.batteryRange.plain())
+        if (c.hasBatteryRange()) j.putPlain("battery_range", c.batteryRange)
         val state = c.chargingState
         when {
             state.hasDisconnected() -> "Disconnected"
@@ -46,7 +51,7 @@ fun nearJson(vin: String, status: Vcsec.VehicleStatus?, data: Vehicle.VehicleDat
         if (c.hasChargeCurrentRequest()) j.put("charge_current_request", c.chargeCurrentRequest)
         if (c.hasChargeCurrentRequestMax()) j.put("charge_current_request_max", c.chargeCurrentRequestMax)
         if (c.hasChargerPower()) j.put("charger_power", c.chargerPower)
-        if (c.hasChargeEnergyAdded()) j.put("charge_energy_added", c.chargeEnergyAdded.plain())
+        if (c.hasChargeEnergyAdded()) j.putPlain("charge_energy_added", c.chargeEnergyAdded)
         if (c.hasChargePortDoorOpen()) j.put("charge_port_door_open", c.chargePortDoorOpen)
         if (c.hasScheduledChargingStartTime()) j.put("scheduled_charging_start_time", c.scheduledChargingStartTime)
         if (c.hasScheduledChargingPending()) j.put("scheduled_charging_pending", c.scheduledChargingPending)
@@ -57,11 +62,11 @@ fun nearJson(vin: String, status: Vcsec.VehicleStatus?, data: Vehicle.VehicleDat
         val c = data.climateState
         val j = JSONObject()
         if (c.hasIsClimateOn()) j.put("is_climate_on", c.isClimateOn)
-        if (c.hasInsideTempCelsius()) j.put("inside_temp", c.insideTempCelsius.plain())
-        if (c.hasOutsideTempCelsius()) j.put("outside_temp", c.outsideTempCelsius.plain())
-        if (c.hasDriverTempSetting()) j.put("driver_temp_setting", c.driverTempSetting.plain())
-        if (c.hasMinAvailTempCelsius()) j.put("min_avail_temp", c.minAvailTempCelsius.plain())
-        if (c.hasMaxAvailTempCelsius()) j.put("max_avail_temp", c.maxAvailTempCelsius.plain())
+        if (c.hasInsideTempCelsius()) j.putPlain("inside_temp", c.insideTempCelsius)
+        if (c.hasOutsideTempCelsius()) j.putPlain("outside_temp", c.outsideTempCelsius)
+        if (c.hasDriverTempSetting()) j.putPlain("driver_temp_setting", c.driverTempSetting)
+        if (c.hasMinAvailTempCelsius()) j.putPlain("min_avail_temp", c.minAvailTempCelsius)
+        if (c.hasMaxAvailTempCelsius()) j.putPlain("max_avail_temp", c.maxAvailTempCelsius)
         if (c.hasIsFrontDefrosterOn()) j.put("is_front_defroster_on", c.isFrontDefrosterOn)
         val keep = c.climateKeeperMode
         when {
@@ -152,7 +157,7 @@ fun nearJson(vin: String, status: Vcsec.VehicleStatus?, data: Vehicle.VehicleDat
     if (data != null && data.hasTirePressureState()) {
         val t = data.tirePressureState
         fun tire(at: String, has: Boolean, bar: Float) {
-            if (has) vehicle.put("tpms_pressure_$at", bar.plain())
+            if (has) vehicle.putPlain("tpms_pressure_$at", bar)
         }
         tire("fl", t.hasTpmsPressureFl(), t.tpmsPressureFl)
         tire("fr", t.hasTpmsPressureFr(), t.tpmsPressureFr)
@@ -168,8 +173,8 @@ fun nearJson(vin: String, status: Vcsec.VehicleStatus?, data: Vehicle.VehicleDat
         if (m.hasNowPlayingTitle()) j.put("now_playing_title", m.nowPlayingTitle)
         if (m.hasNowPlayingArtist()) j.put("now_playing_artist", m.nowPlayingArtist)
         if (m.hasMediaPlaybackStatus()) j.put("media_playback_status", if (m.mediaPlaybackStatus == Common.MediaPlaybackStatus.Playing) "Playing" else "Paused")
-        if (m.hasAudioVolume()) j.put("audio_volume", m.audioVolume.plain())
-        if (m.hasAudioVolumeMax()) j.put("audio_volume_max", m.audioVolumeMax.plain())
+        if (m.hasAudioVolume()) j.putPlain("audio_volume", m.audioVolume)
+        if (m.hasAudioVolumeMax()) j.putPlain("audio_volume_max", m.audioVolumeMax)
         vehicle.put("media_info", j)
     }
 
@@ -194,9 +199,13 @@ fun nearJson(vin: String, status: Vcsec.VehicleStatus?, data: Vehicle.VehicleDat
     if (data != null && data.hasLocationState()) {
         val l = data.locationState
         if (l.hasLatitude() && l.hasLongitude()) {
-            val j = JSONObject().put("latitude", l.latitude.plain()).put("longitude", l.longitude.plain())
-            if (l.hasGpsAsOf()) j.put("gps_as_of", l.gpsAsOf)
-            o.put("drive_state", j)
+            val lat = l.latitude.plain()
+            val lon = l.longitude.plain()
+            if (lat != null && lon != null) {
+                val j = JSONObject().put("latitude", lat).put("longitude", lon)
+                if (l.hasGpsAsOf()) j.put("gps_as_of", l.gpsAsOf)
+                o.put("drive_state", j)
+            }
         }
     }
     return o
@@ -207,8 +216,10 @@ fun positionOf(data: Vehicle.VehicleData): Position? {
     if (!data.hasLocationState()) return null
     val l = data.locationState
     if (!l.hasLatitude() || !l.hasLongitude()) return null
+    val lat = l.latitude.plain() ?: return null
+    val lon = l.longitude.plain() ?: return null
     return Position(
-        l.latitude.plain(), l.longitude.plain(), l.gpsAsOf.takeIf { l.hasGpsAsOf() && it > 0 } ?: nowSeconds(),
+        lat, lon, l.gpsAsOf.takeIf { l.hasGpsAsOf() && it > 0 } ?: nowSeconds(),
         l.locationName.takeIf { l.hasLocationName() && it.isNotBlank() },
     )
 }
