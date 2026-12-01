@@ -26,39 +26,47 @@ class SignedOut : Exception("Not signed in")
 class Fleet(
     private val base: String,
     private val key: CommandKey?,
+    private val timeoutMs: Int? = null,
 ) : CarLink {
 
-    private suspend fun token(fresh: Boolean = false): String = tokens.withLock {
-        if (!fresh && Store.accessToken.isNotBlank() && Store.accessExpiry > nowSeconds() + 60) return Store.accessToken
-        // An owner's login, when the PC has handed one over; otherwise the app's own identity, which Tesla
-        // lets act on the cars of the account the developer app belongs to.
-        val refresh = Store.refreshToken
-        val secret = Store.clientSecret
-        val form = when {
-            refresh.isNotBlank() -> "grant_type=refresh_token&client_id=${enc(Store.clientId)}&refresh_token=${enc(refresh)}"
-            secret.isNotBlank() ->
-                "grant_type=client_credentials&client_id=${enc(Store.clientId)}&client_secret=${enc(secret)}" +
-                    "&scope=${enc(SCOPES)}&audience=${enc(base)}"
-            else -> throw SignedOut()
-        }
-        val reply = try {
-            Http.request("POST", "$AUTH/oauth2/v3/token", body = form, contentType = "application/x-www-form-urlencoded")
-        } catch (e: ApiError) {
-            if (e.code == 400 || e.code == 401) {
-                if (refresh.isBlank()) throw CarError("Tesla rejected the client ID or secret")
-                // Someone else renewed in the meantime and this token was the one they spent: use theirs.
-                if (Store.refreshToken.isNotBlank() && Store.refreshToken != refresh) return Store.accessToken
-                // The refresh token was used up or revoked. It cannot be recovered from here.
-                Store.signIn("")
-                throw SignedOut()
+    private suspend fun token(failedToken: String? = null): String = tokens.withLock {
+        repeat(2) {
+            val current = Store.accessToken
+            if (current.isNotBlank() && current != failedToken && Store.accessExpiry > nowSeconds() + 60) return current
+            // An owner's login, when the PC has handed one over; otherwise the app's own identity, which Tesla
+            // lets act on the cars of the account the developer app belongs to.
+            val refresh = Store.refreshToken
+            val secret = Store.clientSecret
+            val form = when {
+                refresh.isNotBlank() -> "grant_type=refresh_token&client_id=${enc(Store.clientId)}&refresh_token=${enc(refresh)}"
+                secret.isNotBlank() ->
+                    "grant_type=client_credentials&client_id=${enc(Store.clientId)}&client_secret=${enc(secret)}" +
+                        "&scope=${enc(SCOPES)}&audience=${enc(base)}"
+                else -> throw SignedOut()
             }
-            throw explain(e)
+            val reply = try {
+                Http.request("POST", "$AUTH/oauth2/v3/token", body = form, contentType = "application/x-www-form-urlencoded", timeoutMs = timeoutMs)
+            } catch (e: ApiError) {
+                if (e.code == 400 || e.code == 401) {
+                    if (refresh.isBlank()) throw CarError("Tesla rejected the client ID or secret")
+                    // Someone else renewed or signed in meanwhile: use their access token or retry with the new refresh token.
+                    if (Store.refreshToken.isNotBlank() && Store.refreshToken != refresh) {
+                        Store.accessToken.takeIf { it.isNotBlank() }?.let { return it }
+                        return@repeat
+                    }
+                    // The refresh token was used up or revoked. It cannot be recovered from here.
+                    Store.signIn("")
+                    throw SignedOut()
+                }
+                throw explain(e)
+            }
+            val o = JSONObject(reply)
+            val access = o.getString("access_token")
+            Store.saveTokens(access, nowSeconds() + o.optLong("expires_in", 3600), o.optString("refresh_token"))
+            Store.saveScopes(scopes(access))
+            return access
         }
-        val o = JSONObject(reply)
-        val access = o.getString("access_token")
-        Store.saveTokens(access, nowSeconds() + o.optLong("expires_in", 3600), o.optString("refresh_token"))
-        Store.saveScopes(scopes(access))
-        access
+        throw SignedOut()
     }
 
     /** The permissions inside an access token, which is a JWT. Empty if it cannot be read. */
@@ -72,22 +80,25 @@ class Fleet(
     private suspend fun call(method: String, path: String, body: JSONObject? = null): JSONObject = withContext(Dispatchers.IO) {
         val billed = Usage.kind(path)
         if (billed != null && !Usage.allows(billed)) throw CarError("This month's Tesla budget is used up")
-        suspend fun once(fresh: Boolean) = try {
+        var usedToken: String? = null
+        suspend fun once(failedToken: String?) = try {
+            val tok = token(failedToken).also { usedToken = it }
             Http.request(
                 method, base + path,
                 // Tesla answers 406 without the content type, even on requests with no body.
-                mapOf("Authorization" to "Bearer ${token(fresh)}", "Content-Type" to "application/json"), body?.toString(),
+                mapOf("Authorization" to "Bearer $tok", "Content-Type" to "application/json"), body?.toString(),
+                timeoutMs = timeoutMs,
             ).also { billed?.let(Usage::record) }
         } catch (e: ApiError) {
             if (e.code < 500) billed?.let(Usage::record)
             throw e
         }
         val text = try {
-            once(false)
+            once(null)
         } catch (e: ApiError) {
             if (e.code != 401) throw explain(e)
             try {
-                once(true)
+                once(usedToken)
             } catch (again: ApiError) {
                 throw explain(again)
             }

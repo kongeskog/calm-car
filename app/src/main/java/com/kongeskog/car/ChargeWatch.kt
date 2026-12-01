@@ -99,7 +99,7 @@ object ChargeWatch {
         Store.init(context)
         if (!Store.chargeNotices || Store.clientId.isBlank() || Store.vin.isBlank()) return
         val verdict = try {
-            val reading = Fleet(BuildConfig.API_BASE, null).saved(Store.vin)
+            val reading = Fleet(BuildConfig.API_BASE, null, timeoutMs = 4_000).saved(Store.vin)
             judgeCharge(parseState(reading.data), (nowSeconds() - reading.at) / 60)
         } catch (e: Exception) {
             Log.i("Car", "charge watch: could not look: $e")
@@ -124,7 +124,7 @@ class ChargeReceiver : BroadcastReceiver() {
                 // A sample, for seeing what the notification looks like. Only root can send it, so in practice an
                 // emulator: adb root; adb shell am broadcast -n com.kongeskog.car/.ChargeReceiver --ez sample true
                 if (intent.getBooleanExtra("sample", false)) ChargeWatch.tell(context.applicationContext, "Demo is charged", "At 80%, 238 mi.")
-                else withTimeout(25_000) { ChargeWatch.look(context.applicationContext) }
+                else withTimeout(8_000) { ChargeWatch.look(context.applicationContext) }
             } catch (e: Exception) {
                 Log.i("Car", "charge watch: $e")
             } finally {

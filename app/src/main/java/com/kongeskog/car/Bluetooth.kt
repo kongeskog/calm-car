@@ -101,6 +101,9 @@ object Bluetooth {
     /** Whether a connection to this car is open right now, as it is while the phone key is near it. */
     fun connected(vin: String) = heldVin == vin && held?.alive == true
 
+    /** Whether the phone key service is holding a live connection to this car. */
+    fun pinned(vin: String) = pinned && connected(vin)
+
     /** How long a connection is kept after use, so a wake, a command and the reading after it share one. */
     private const val HOLD_MS = 20_000L
 
@@ -108,12 +111,12 @@ object Bluetooth {
 
     /** One conversation with the car at a time. */
     private val gate = Mutex()
-    private var held: BleLink? = null
-    private var heldVin = ""
+    @Volatile private var held: BleLink? = null
+    @Volatile private var heldVin = ""
     private var letGo: Job? = null
 
     /** True while the phone key service owns the connection, which then stays up for as long as the car is near. */
-    private var pinned = false
+    @Volatile private var pinned = false
 
     private suspend fun connect(context: Context, vin: String, quick: Boolean, known: BluetoothDevice? = null): BleLink {
         fun fresh() = if (quick) BleLink(context, vin, QUICK_SCAN_MS, known) else BleLink(context, vin, known = known)
@@ -171,9 +174,20 @@ object Bluetooth {
                 // Nothing went wrong with the connection, and the wake that follows wants it.
                 keep(link, vin)
                 throw e
+            } catch (e: Refused) {
+                // An application-level refusal from the car does not mean the Bluetooth link is broken.
+                if (link.alive) keep(link, vin) else {
+                    link.close()
+                    held = null
+                }
+                throw e
             } catch (e: Throwable) {
-                link.close()
-                held = null
+                if (pinned && link.alive && e is CarError) {
+                    keep(link, vin)
+                } else {
+                    link.close()
+                    held = null
+                }
                 throw e
             }
         }
@@ -203,9 +217,9 @@ object Bluetooth {
 
     /** The car's next answer to [sent], skipping what it says unprompted or to others. */
     private suspend fun answer(link: BleLink, sent: Outgoing, timeoutMs: Long): RoutableMessage? {
-        val until = System.currentTimeMillis() + timeoutMs
+        val until = android.os.SystemClock.elapsedRealtime() + timeoutMs
         while (true) {
-            val left = until - System.currentTimeMillis()
+            val left = until - android.os.SystemClock.elapsedRealtime()
             if (left <= 0) return null
             val raw = link.receive(left) ?: return null
             val message = runCatching { RoutableMessage.parseFrom(raw) }.getOrNull() ?: continue
@@ -448,6 +462,8 @@ object Bluetooth {
                 pinned = true
                 link
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             note("could not connect: ${e.message}")
             return
@@ -493,6 +509,8 @@ object Bluetooth {
                             },
                         )
                     }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     note("reply failed: ${e.message ?: e.javaClass.simpleName}")
                 }

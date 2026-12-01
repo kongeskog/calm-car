@@ -31,7 +31,7 @@ object Login {
     var status by mutableStateOf<String?>(null)
         private set
 
-    private var sockets = listOf<ServerSocket>()
+    @Volatile private var sockets = listOf<ServerSocket>()
     private val main = Handler(Looper.getMainLooper())
 
     fun start(context: Context) {
@@ -62,9 +62,11 @@ object Login {
         }
     }
 
+    @Synchronized
     private fun stop() {
-        sockets.forEach { runCatching { it.close() } }
+        val old = sockets
         sockets = emptyList()
+        old.forEach { runCatching { it.close() } }
     }
 
     private fun listen(server: ServerSocket, state: String) {

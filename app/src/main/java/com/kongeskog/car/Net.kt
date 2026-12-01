@@ -16,11 +16,12 @@ object Http {
         headers: Map<String, String> = emptyMap(),
         body: String? = null,
         contentType: String = "application/json",
+        timeoutMs: Int? = null,
     ): String {
         val c = URL(url).openConnection() as HttpURLConnection
         c.requestMethod = method
-        c.connectTimeout = 10_000
-        c.readTimeout = 30_000
+        c.connectTimeout = timeoutMs ?: 10_000
+        c.readTimeout = timeoutMs ?: 30_000
         headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
         try {
             if (body != null) {
