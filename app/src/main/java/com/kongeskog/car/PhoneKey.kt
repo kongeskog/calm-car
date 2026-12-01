@@ -191,26 +191,32 @@ class PhoneKeyService : Service() {
         val adapter = getSystemService(BluetoothManager::class.java)?.adapter
         val scanner = adapter?.takeIf { it.isEnabled }?.bluetoothLeScanner ?: return null
         val name = bleName(vin)
-        return withTimeoutOrNull(LISTEN_MS) {
-            suspendCancellableCoroutine<android.bluetooth.BluetoothDevice?> { found ->
-                val listener = object : ScanCallback() {
-                    override fun onScanResult(type: Int, result: ScanResult) {
-                        if (found.isActive) {
-                            scanner.stopScan(this)
-                            found.resume(result.device)
+        var listener: ScanCallback? = null
+        return try {
+            withTimeoutOrNull(LISTEN_MS) {
+                suspendCancellableCoroutine<android.bluetooth.BluetoothDevice?> { found ->
+                    val callback = object : ScanCallback() {
+                        override fun onScanResult(type: Int, result: ScanResult) {
+                            if (found.isActive) {
+                                runCatching { scanner.stopScan(this) }
+                                found.resume(result.device)
+                            }
+                        }
+
+                        override fun onScanFailed(errorCode: Int) {
+                            if (found.isActive) found.resume(null)
                         }
                     }
-
-                    override fun onScanFailed(errorCode: Int) {
-                        if (found.isActive) found.resume(null)
-                    }
+                    listener = callback
+                    found.invokeOnCancellation { runCatching { scanner.stopScan(callback) } }
+                    scanner.startScan(
+                        listOf(ScanFilter.Builder().setDeviceName(name).build()),
+                        ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_POWER).build(), callback,
+                    )
                 }
-                scanner.startScan(
-                    listOf(ScanFilter.Builder().setDeviceName(name).build()),
-                    ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_POWER).build(), listener,
-                )
-                found.invokeOnCancellation { runCatching { scanner.stopScan(listener) } }
             }
+        } finally {
+            listener?.let { runCatching { scanner.stopScan(it) } }
         }
     }
 

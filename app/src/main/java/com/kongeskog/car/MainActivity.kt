@@ -1,5 +1,6 @@
 package com.kongeskog.car
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -21,17 +22,30 @@ import com.mudita.mmd.ThemeMMD
 class MainActivity : ComponentActivity() {
     private var resumed by mutableStateOf(true)
 
+    private fun wantsDemo(intent: Intent?): Boolean {
+        if (intent == null) return false
+        if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return false
+        return intent.getBooleanExtra("demo", false)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Store.init(this)
         // `adb shell am start -n com.kongeskog.car/.MainActivity --ez demo true` shows the made-up car for this
         // launch only, whatever the phone is set up with: for screenshots, and for trying things safely.
-        Repo.init(forceDemo = intent?.getBooleanExtra("demo", false) == true)
+        Repo.init(forceDemo = wantsDemo(intent))
         setContent {
             ThemeMMD {
                 CompositionLocalProvider(LocalResumed provides resumed) { App() }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val demo = wantsDemo(intent)
+        if (demo != Repo.demo) Repo.init(forceDemo = demo)
     }
 
     override fun onResume() {

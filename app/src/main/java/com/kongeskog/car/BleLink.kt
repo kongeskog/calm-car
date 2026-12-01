@@ -11,6 +11,7 @@ import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
@@ -133,27 +134,37 @@ internal class BleLink(
     private suspend fun find(adapter: BluetoothAdapter): BluetoothDevice? {
         val name = bleName(vin)
         val scanner = adapter.bluetoothLeScanner ?: return null
-        return withTimeoutOrNull(scanMs) {
-            suspendCancellableCoroutine { found ->
-                val listener = object : ScanCallback() {
-                    override fun onScanResult(type: Int, result: ScanResult) {
-                        if ((result.scanRecord?.deviceName ?: result.device.name) == name && found.isActive) {
-                            scanner.stopScan(this)
-                            // The car takes three connections at most, keys and phones together, and says so.
-                            full = !result.isConnectable
-                            found.resume(result.device)
+        var listener: ScanCallback? = null
+        return try {
+            withTimeoutOrNull(scanMs) {
+                suspendCancellableCoroutine { found ->
+                    val callback = object : ScanCallback() {
+                        override fun onScanResult(type: Int, result: ScanResult) {
+                            if ((result.scanRecord?.deviceName ?: result.device.name) == name && found.isActive) {
+                                runCatching { scanner.stopScan(this) }
+                                // The car takes three connections at most, keys and phones together, and says so.
+                                full = !result.isConnectable
+                                found.resume(result.device)
+                            }
+                        }
+
+                        override fun onScanFailed(errorCode: Int) {
+                            // Mostly Android refusing a fifth scan within half a minute.
+                            scanFailed = true
+                            if (found.isActive) found.resume(null)
                         }
                     }
-
-                    override fun onScanFailed(errorCode: Int) {
-                        // Mostly Android refusing a fifth scan within half a minute.
-                        scanFailed = true
-                        if (found.isActive) found.resume(null)
-                    }
+                    listener = callback
+                    found.invokeOnCancellation { runCatching { scanner.stopScan(callback) } }
+                    scanner.startScan(
+                        listOf(ScanFilter.Builder().setDeviceName(name).build()),
+                        ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(),
+                        callback,
+                    )
                 }
-                scanner.startScan(null, ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), listener)
-                found.invokeOnCancellation { runCatching { scanner.stopScan(listener) } }
             }
+        } finally {
+            listener?.let { runCatching { scanner.stopScan(it) } }
         }
     }
 
