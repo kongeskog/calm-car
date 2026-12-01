@@ -10,7 +10,7 @@ import org.json.JSONObject
 class Demo : CarLink {
     private var awake = false
     private val car = JSONObject(SAMPLE).apply {
-        getJSONObject("drive_state").put("gps_as_of", nowSeconds() - 3 * 3600)
+        getJSONObject("drive_state").put("gps_as_of", nowSeconds())
     }
 
     private fun block(name: String) = car.getJSONObject(name)

@@ -27,3 +27,9 @@ site/
 
 # Python cache
 __pycache__/
+
+# Blender proprietary extracted Tesla assets, .blend files, and rendered outputs (local only)
+blender/extracted/
+blender/*.blend
+blender/*.blend1
+blender/output/
