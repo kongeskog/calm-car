@@ -22,7 +22,7 @@
 
   .studio {
     display: grid;
-    grid-template-columns: minmax(320px, 540px) 1fr;
+    grid-template-columns: minmax(320px, 520px) 1fr;
     gap: 20px;
     align-items: start;
   }
@@ -34,44 +34,27 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
   }
   .stage-wrap {
     width: 100%;
-    position: relative;
     display: flex;
     justify-content: center;
-    align-items: center;
-    overflow: hidden;
-    border-radius: 6px;
-    touch-action: none;
-    user-select: none;
-    -webkit-user-select: none;
-    cursor: grab;
   }
-  .stage-wrap.dragging { cursor: grabbing; }
-  .stage-svg { display: block; width: 100%; height: auto; max-height: 310px; }
-  .stage-box.kompakt .stage-svg { width: 320px; max-width: 100%; border: 1px dashed var(--ink); }
-  .stage-hint {
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.01em;
-    text-align: center;
-    min-height: 15px;
-  }
+  #car-svg { display: block; width: 100%; height: auto; max-height: 300px; }
+  .stage-box.kompakt #car-svg { width: 320px; max-width: 100%; border: 1px dashed var(--ink); }
 
-  /* Live E-Ink <-> Outline style switching across both 0° interactive & 360° orbit SVGs */
-  .stage-svg.mode-eink .eink-fill { display: inline; }
-  .stage-svg.mode-eink .interior-stroke { stroke: #FFFFFF; }
-  .stage-svg.mode-outline .eink-fill { display: none; }
-  .stage-svg.mode-outline .interior-stroke { stroke: #000000; }
+  /* Live E-Ink <-> Outline style switching */
+  #car-svg.mode-eink .eink-fill { display: inline; }
+  #car-svg.mode-eink .interior-stroke { stroke: #FFFFFF; }
+  #car-svg.mode-outline .eink-fill { display: none; }
+  #car-svg.mode-outline .interior-stroke { stroke: #000000; }
 
   .toolbar {
     width: 100%;
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
-    align-items: center;
     gap: 6px;
   }
   .seg {
@@ -85,8 +68,8 @@
     background: var(--paper);
     color: var(--ink);
     border: 0;
-    padding: 6px 10px;
-    font-size: 12px;
+    padding: 7px 12px;
+    font-size: 13px;
     font-weight: 700;
     cursor: pointer;
     touch-action: manipulation;
@@ -124,7 +107,7 @@
     touch-action: manipulation;
     user-select: none;
   }
-  button.tog.sm { min-height: 32px; padding: 5px 9px; font-size: 12px; }
+  button.tog.sm { min-height: 34px; padding: 6px 10px; font-size: 12px; }
   button.tog.on { background: var(--ink); color: var(--paper); }
   .actions {
     display: flex;
@@ -134,7 +117,6 @@
     border-top: 1.5px solid var(--ink);
   }
 
-  /* Mobile-first sticky car preview so you see updates live while tapping toggles! */
   @media (max-width: 860px) {
     body { padding: 0 0 28px; }
     header { padding: 12px 14px 8px; margin-bottom: 0; }
@@ -149,17 +131,17 @@
       border-top: 2px solid var(--ink);
       border-bottom: 2px solid var(--ink);
       border-radius: 0;
-      padding: 6px 10px 8px;
-      gap: 6px;
+      padding: 8px 10px 10px;
+      gap: 8px;
     }
-    .stage-svg { max-height: 33vh; }
+    #car-svg { max-height: 36vh; }
     .controls {
       margin: 0 12px;
       padding: 12px;
       gap: 12px;
     }
     button.tog { min-height: 44px; padding: 10px 12px; font-size: 14px; }
-    button.tog.sm { min-height: 34px; padding: 5px 9px; font-size: 12px; }
+    button.tog.sm { min-height: 36px; padding: 6px 10px; font-size: 12px; }
   }
 </style>
 </head>
@@ -173,8 +155,8 @@
 
   <div class="studio">
     <div id="stage" class="stage-box">
-      <div id="stage-wrap" class="stage-wrap">
-<svg id="car-svg" class="stage-svg mode-eink" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 254" width="440" height="254" stroke-linecap="round" stroke-linejoin="round">
+      <div class="stage-wrap">
+<svg id="car-svg" class="mode-eink" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 254" width="440" height="254" stroke-linecap="round" stroke-linejoin="round">
   <rect width="440" height="254" fill="#FFFFFF"/>
   <g id="door_fr_open" style="display:none">
     <path class="bg-white" d="M133.2,63.7L134.2,63.7L135.1,65.4L137.1,72.0L140.2,92.3L141.2,96.3L144.0,99.2L145.1,102.0L133.8,112.0L127.6,114.8L125.7,115.1L123.8,105.4L120.3,103.8L119.5,102.3L119.5,101.0L121.0,97.8L122.8,96.6L126.5,86.0L128.5,84.3L129.9,74.7Z" fill="#FFFFFF" fill-rule="evenodd"/>
@@ -314,26 +296,14 @@
     <path d="M110.6,196.0L51.3,226.1M120.8,195.5L64.4,228.4M134.5,192.3L82.9,228.1M60.3,161.1L10.2,186.0M59.8,154.7L9.2,176.7M62.3,146.7L11.4,165.6" fill="none" stroke="#000000" stroke-width="1.12" stroke-dasharray="5.3,4.7"/>
   </g>
 </svg>
-        <svg id="orbit-svg" class="stage-svg mode-eink" style="display:none" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 254" width="440" height="254" stroke-linecap="round" stroke-linejoin="round"></svg>
       </div>
-      <div id="stage-hint" class="stage-hint">Drag to spin 360&deg; &middot; Pinch or scroll to zoom &middot; Double-tap to reset</div>
       <div class="toolbar">
         <div class="seg" role="group" aria-label="Style">
           <button id="btn-eink" class="on" type="button" onclick="setStyle('eink')">E-Ink</button>
           <button id="btn-outline" type="button" onclick="setStyle('outline')">Outline</button>
         </div>
-        <div class="seg" role="group" aria-label="Zoom">
-          <button type="button" onclick="stepZoom(-1)" aria-label="Zoom out">&minus;</button>
-          <button id="btn-zoom-val" type="button" onclick="resetView()" title="Reset zoom &amp; view">1.0&times;</button>
-          <button type="button" onclick="stepZoom(1)" aria-label="Zoom in">+</button>
-        </div>
-        <div id="seg-drag" class="seg" role="group" aria-label="Drag mode" style="display:none">
-          <button id="btn-pan" class="on" type="button" onclick="setDragMode('pan')">Pan</button>
-          <button id="btn-orbit" type="button" onclick="setDragMode('orbit')">Spin</button>
-        </div>
-        <button class="tog sm" id="btn-reset-view" type="button" onclick="resetView()">Reset View</button>
         <button class="tog sm" id="btn-scale" type="button" onclick="toggleScale()">Kompakt 1:1</button>
-        <button class="tog sm" type="button" onclick="downloadCurrent()">SVG</button>
+        <button class="tog sm" type="button" onclick="downloadCurrent()">Download SVG</button>
       </div>
     </div>
 
@@ -396,11 +366,6 @@
   </div>
 
 <script>
-const VIEW_W = 440;
-const VIEW_H = 254;
-const MIN_ZOOM = 1.0;
-const MAX_ZOOM = 4.0;
-
 const state = {
   locked: true,
   door_fl: false, door_rl: false, door_fr: false, door_rr: false,
@@ -409,37 +374,7 @@ const state = {
   charge_port: false, charging: false,
   climate: false, sentry: false, headlights: false,
 };
-
 let activeStyle = 'eink';
-let turntable = null;
-let orbitDeg = 0;          // 0, 10, 20, ..., 350
-let orbitFloat = 0;        // continuous drag angle accumulator
-let zoom = 1.0;
-let panX = 0.0;            // offset from center (VIEW_W/2, VIEW_H/2) in viewBox units
-let panY = 0.0;
-let zoomDragMode = 'pan';  // 'pan' or 'orbit' when zoom > 1
-
-const carSvg = document.getElementById('car-svg');
-const orbitSvg = document.getElementById('orbit-svg');
-const stageWrap = document.getElementById('stage-wrap');
-const stageHint = document.getElementById('stage-hint');
-const orbitCache = new Map();
-
-// Background-load the 36-angle 360° Freestyle SVG turntable
-fetch('turntable.json')
-  .then(r => r.ok ? r.json() : null)
-  .then(data => {
-    if (data && data.frames) {
-      turntable = data;
-      sync();
-    }
-  })
-  .catch(() => {});
-
-function hasOpenClosures(s) {
-  return !!(s.door_fl || s.door_rl || s.door_fr || s.door_rr || s.win_fl || s.win_rl ||
-            s.frunk || s.trunk || s.charge_port || s.charging || s.climate || s.sentry || s.headlights);
-}
 
 function computeVisible(s) {
   const v = new Set(['body']);
@@ -467,68 +402,14 @@ function computeVisible(s) {
   return v;
 }
 
-function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
-
-function currentViewBox() {
-  const vw = VIEW_W / zoom;
-  const vh = VIEW_H / zoom;
-  const vx = clamp(VIEW_W * 0.5 + panX - vw * 0.5, 0, VIEW_W - vw);
-  const vy = clamp(VIEW_H * 0.5 + panY - vh * 0.5, 0, VIEW_H - vh);
-  panX = vx + vw * 0.5 - VIEW_W * 0.5;
-  panY = vy + vh * 0.5 - VIEW_H * 0.5;
-  return { vx, vy, vw, vh };
-}
-
-function applyViewBox() {
-  const { vx, vy, vw, vh } = currentViewBox();
-  const vb = vx.toFixed(2) + ' ' + vy.toFixed(2) + ' ' + vw.toFixed(2) + ' ' + vh.toFixed(2);
-  carSvg.setAttribute('viewBox', vb);
-  orbitSvg.setAttribute('viewBox', vb);
-}
-
-function renderOrbitFrame(deg) {
-  if (!turntable || deg === 0) return;
-  let markup = orbitCache.get(deg);
-  if (!markup) {
-    const ops = turntable.frames[String(deg)] || [];
-    const parts = ['<rect width="' + VIEW_W + '" height="' + VIEW_H + '" fill="#FFFFFF"/>'];
-    for (const op of ops) {
-      if (op[0] === 'f') {
-        parts.push('<path class="eink-fill" d="' + op[1] + '" fill="#000000" fill-rule="evenodd"/>');
-      } else if (op[0] === 's') {
-        parts.push('<path d="' + op[2] + '" fill="none" stroke="#000000" stroke-width="' + op[1] + '"/>');
-      }
-    }
-    markup = parts.join('');
-    orbitCache.set(deg, markup);
-  }
-  if (orbitSvg.dataset.deg !== String(deg)) {
-    orbitSvg.innerHTML = markup;
-    orbitSvg.dataset.deg = String(deg);
-  }
-}
-
 function sync() {
   const vis = computeVisible(state);
-  const showOrbit = orbitDeg !== 0 && turntable && turntable.frames[String(orbitDeg)];
-
-  for (const svg of [carSvg, orbitSvg]) {
-    svg.classList.toggle('mode-eink', activeStyle === 'eink');
-    svg.classList.toggle('mode-outline', activeStyle === 'outline');
-  }
-  carSvg.style.display = showOrbit ? 'none' : '';
-  orbitSvg.style.display = showOrbit ? '' : 'none';
-
-  if (showOrbit) {
-    renderOrbitFrame(orbitDeg);
-  } else {
-    carSvg.querySelectorAll('g[id]').forEach(g => {
-      g.style.display = vis.has(g.id) ? '' : 'none';
-    });
-  }
-
-  applyViewBox();
-
+  const svg = document.getElementById('car-svg');
+  svg.classList.toggle('mode-eink', activeStyle === 'eink');
+  svg.classList.toggle('mode-outline', activeStyle === 'outline');
+  svg.querySelectorAll('g[id]').forEach(g => {
+    g.style.display = vis.has(g.id) ? '' : 'none';
+  });
   document.querySelectorAll('button.tog[data-k]').forEach(btn => {
     const k = btn.dataset.k;
     btn.classList.toggle('on', !!state[k]);
@@ -538,223 +419,7 @@ function sync() {
   });
   document.getElementById('btn-eink').classList.toggle('on', activeStyle === 'eink');
   document.getElementById('btn-outline').classList.toggle('on', activeStyle === 'outline');
-
-  const isZoomed = zoom > 1.01;
-  document.getElementById('btn-zoom-val').textContent = zoom.toFixed(1) + '×';
-  document.getElementById('seg-drag').style.display = isZoomed ? '' : 'none';
-  document.getElementById('btn-pan').classList.toggle('on', zoomDragMode === 'pan');
-  document.getElementById('btn-orbit').classList.toggle('on', zoomDragMode === 'orbit');
-
-  const resetBtn = document.getElementById('btn-reset-view');
-  const modified = orbitDeg !== 0 || isZoomed;
-  resetBtn.classList.toggle('on', modified);
-  if (orbitDeg !== 0 && isZoomed) {
-    resetBtn.textContent = 'Reset · ' + orbitDeg + '° · ' + zoom.toFixed(1) + '×';
-  } else if (orbitDeg !== 0) {
-    resetBtn.textContent = 'Reset · ' + orbitDeg + '°';
-  } else if (isZoomed) {
-    resetBtn.textContent = 'Reset · ' + zoom.toFixed(1) + '×';
-  } else {
-    resetBtn.textContent = 'Reset View';
-  }
-
-  if (showOrbit && hasOpenClosures(state)) {
-    stageHint.textContent = '360° exterior (' + orbitDeg + '°) · Tap Reset View for open closures';
-  } else if (showOrbit) {
-    stageHint.textContent = '360° orbit (' + orbitDeg + '°) · Drag to spin · Double-tap to reset';
-  } else if (isZoomed) {
-    stageHint.textContent = (zoomDragMode === 'pan' ? 'Drag to pan' : 'Drag to spin 360°') + ' · Pinch to zoom · Double-tap to reset';
-  } else if (!turntable) {
-    stageHint.textContent = 'Loading 360° views… · Pinch or scroll to zoom';
-  } else {
-    stageHint.textContent = 'Drag to spin 360° · Pinch or scroll to zoom · Double-tap to reset';
-  }
 }
-
-function setOrbitFloat(val) {
-  if (!turntable) return;
-  orbitFloat = ((val % 360) + 360) % 360;
-  const step = turntable.step || 10;
-  const snapped = (Math.round(orbitFloat / step) * step) % 360;
-  if (snapped !== orbitDeg) {
-    orbitDeg = snapped;
-    sync();
-  }
-}
-
-function zoomAt(targetZoom, normX, normY) {
-  const nz = clamp(targetZoom, MIN_ZOOM, MAX_ZOOM);
-  const { vx, vy, vw, vh } = currentViewBox();
-  const svgX = vx + normX * vw;
-  const svgY = vy + normY * vh;
-  zoom = nz;
-  const nvw = VIEW_W / zoom;
-  const nvh = VIEW_H / zoom;
-  const nvx = clamp(svgX - normX * nvw, 0, VIEW_W - nvw);
-  const nvy = clamp(svgY - normY * nvh, 0, VIEW_H - nvh);
-  panX = nvx + nvw * 0.5 - VIEW_W * 0.5;
-  panY = nvy + nvh * 0.5 - VIEW_H * 0.5;
-  if (zoom <= 1.01) {
-    zoom = 1.0;
-    panX = 0;
-    panY = 0;
-  }
-  sync();
-}
-
-function stepZoom(dir) {
-  const factor = dir > 0 ? 1.35 : 1 / 1.35;
-  zoomAt(zoom * factor, 0.5, 0.5);
-}
-
-function setDragMode(m) {
-  zoomDragMode = m;
-  sync();
-}
-
-function resetView() {
-  orbitDeg = 0;
-  orbitFloat = 0;
-  zoom = 1.0;
-  panX = 0;
-  panY = 0;
-  zoomDragMode = 'pan';
-  sync();
-}
-
-// Pointer Events: 1-finger Orbit/Pan, 2-finger Pinch-Zoom + Pan, Double-Tap Reset/Zoom
-const pointers = new Map();
-let dragStart = null;
-let pinchStart = null;
-let lastTap = null;
-let movedTotal = 0;
-
-function activeSvgRect() {
-  const el = orbitSvg.style.display === 'none' ? carSvg : orbitSvg;
-  return el.getBoundingClientRect();
-}
-
-stageWrap.addEventListener('pointerdown', e => {
-  if (e.button !== 0 && e.pointerType === 'mouse') return;
-  stageWrap.setPointerCapture(e.pointerId);
-  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  stageWrap.classList.add('dragging');
-  movedTotal = 0;
-
-  if (pointers.size === 1) {
-    dragStart = { x: e.clientX, y: e.clientY, orbit: orbitFloat, panX, panY };
-    pinchStart = null;
-  } else if (pointers.size === 2) {
-    const pts = Array.from(pointers.values());
-    const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
-    const midX = (pts[0].x + pts[1].x) * 0.5;
-    const midY = (pts[0].y + pts[1].y) * 0.5;
-    const r = activeSvgRect();
-    const { vx, vy, vw, vh } = currentViewBox();
-    const normX = clamp((midX - r.left) / Math.max(1, r.width), 0, 1);
-    const normY = clamp((midY - r.top) / Math.max(1, r.height), 0, 1);
-    pinchStart = {
-      dist: Math.max(10, dist),
-      zoom,
-      svgX: vx + normX * vw,
-      svgY: vy + normY * vh,
-    };
-    dragStart = null;
-  }
-});
-
-stageWrap.addEventListener('pointermove', e => {
-  if (!pointers.has(e.pointerId)) return;
-  const prev = pointers.get(e.pointerId);
-  movedTotal += Math.hypot(e.clientX - prev.x, e.clientY - prev.y);
-  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-
-  const r = activeSvgRect();
-  if (pointers.size === 2 && pinchStart) {
-    const pts = Array.from(pointers.values());
-    const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
-    const midX = (pts[0].x + pts[1].x) * 0.5;
-    const midY = (pts[0].y + pts[1].y) * 0.5;
-    const nz = clamp(pinchStart.zoom * (dist / pinchStart.dist), MIN_ZOOM, MAX_ZOOM);
-    const normX = clamp((midX - r.left) / Math.max(1, r.width), 0, 1);
-    const normY = clamp((midY - r.top) / Math.max(1, r.height), 0, 1);
-    zoom = nz;
-    const nvw = VIEW_W / zoom;
-    const nvh = VIEW_H / zoom;
-    const nvx = clamp(pinchStart.svgX - normX * nvw, 0, VIEW_W - nvw);
-    const nvy = clamp(pinchStart.svgY - normY * nvh, 0, VIEW_H - nvh);
-    panX = nvx + nvw * 0.5 - VIEW_W * 0.5;
-    panY = nvy + nvh * 0.5 - VIEW_H * 0.5;
-    if (zoom <= 1.01) { zoom = 1.0; panX = 0; panY = 0; }
-    sync();
-  } else if (pointers.size === 1 && dragStart) {
-    const dx = e.clientX - dragStart.x;
-    const dy = e.clientY - dragStart.y;
-    const shouldPan = zoom > 1.01 && zoomDragMode === 'pan';
-    if (shouldPan) {
-      const vw = VIEW_W / zoom;
-      const vh = VIEW_H / zoom;
-      panX = dragStart.panX - dx * (vw / Math.max(1, r.width));
-      panY = dragStart.panY - dy * (vh / Math.max(1, r.height));
-      sync();
-    } else if (turntable) {
-      // Dragging LEFT pulls driver side & rear into view (az increases); dragging RIGHT pulls nose/right side into view
-      const degPerPx = 270 / Math.max(180, r.width);
-      setOrbitFloat(dragStart.orbit - dx * degPerPx);
-    }
-  }
-});
-
-function endPointer(e) {
-  if (!pointers.has(e.pointerId)) return;
-  pointers.delete(e.pointerId);
-  if (pointers.size === 0) {
-    stageWrap.classList.remove('dragging');
-    // Double-tap detection on quick stationary taps
-    if (movedTotal < 12) {
-      const now = Date.now();
-      if (lastTap && (now - lastTap.t) < 320 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 28) {
-        lastTap = null;
-        if (orbitDeg !== 0 || zoom > 1.01) {
-          resetView();
-        } else {
-          const r = activeSvgRect();
-          const nx = clamp((e.clientX - r.left) / Math.max(1, r.width), 0, 1);
-          const ny = clamp((e.clientY - r.top) / Math.max(1, r.height), 0, 1);
-          zoomAt(2.2, nx, ny);
-        }
-      } else {
-        lastTap = { t: now, x: e.clientX, y: e.clientY };
-      }
-    }
-    dragStart = null;
-    pinchStart = null;
-  } else if (pointers.size === 1) {
-    const rem = Array.from(pointers.values())[0];
-    dragStart = { x: rem.x, y: rem.y, orbit: orbitFloat, panX, panY };
-    pinchStart = null;
-  }
-}
-stageWrap.addEventListener('pointerup', endPointer);
-stageWrap.addEventListener('pointercancel', endPointer);
-
-stageWrap.addEventListener('wheel', e => {
-  e.preventDefault();
-  const r = activeSvgRect();
-  const nx = clamp((e.clientX - r.left) / Math.max(1, r.width), 0, 1);
-  const ny = clamp((e.clientY - r.top) / Math.max(1, r.height), 0, 1);
-  const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
-  zoomAt(zoom * factor, nx, ny);
-}, { passive: false });
-
-document.addEventListener('keydown', e => {
-  if (e.target && ['INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;
-  if (e.key === 'ArrowLeft') { setOrbitFloat(orbitFloat + 10); }
-  else if (e.key === 'ArrowRight') { setOrbitFloat(orbitFloat - 10); }
-  else if (e.key === '+' || e.key === '=') { stepZoom(1); }
-  else if (e.key === '-' || e.key === '_') { stepZoom(-1); }
-  else if (e.key === 'r' || e.key === 'R' || e.key === '0') { resetView(); }
-});
 
 document.querySelectorAll('button.tog[data-k]').forEach(btn => {
   btn.addEventListener('click', () => {
@@ -762,9 +427,6 @@ document.querySelectorAll('button.tog[data-k]').forEach(btn => {
     state[k] = !state[k];
     if (k === 'charging' && state.charging) state.charge_port = true;
     if (k === 'charge_port' && !state.charge_port) state.charging = false;
-    // Snap back to 0° home view so you immediately see the closure/overlay toggle!
-    orbitDeg = 0;
-    orbitFloat = 0;
     sync();
   });
 });
@@ -776,8 +438,6 @@ function setStyle(style) {
 
 function applyPreset(p) {
   Object.keys(state).forEach(k => { state[k] = !!p[k]; });
-  orbitDeg = 0;
-  orbitFloat = 0;
   sync();
 }
 
@@ -788,13 +448,9 @@ function toggleScale() {
 }
 
 function downloadCurrent() {
-  const isOrbit = orbitDeg !== 0 && orbitSvg.style.display !== 'none';
-  const clone = (isOrbit ? orbitSvg : carSvg).cloneNode(true);
+  const clone = document.getElementById('car-svg').cloneNode(true);
   clone.removeAttribute('id');
   clone.removeAttribute('class');
-  clone.removeAttribute('style');
-  clone.removeAttribute('data-deg');
-  clone.setAttribute('viewBox', '0 0 ' + VIEW_W + ' ' + VIEW_H);
   clone.querySelectorAll('g[id]').forEach(g => {
     if (g.style.display === 'none') g.remove();
   });
@@ -808,7 +464,7 @@ function downloadCurrent() {
   const blob = new Blob([new XMLSerializer().serializeToString(clone)], {type: 'image/svg+xml'});
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = isOrbit ? ('model3-' + activeStyle + '-' + orbitDeg + 'deg.svg') : ('model3-' + activeStyle + '-custom.svg');
+  a.download = 'model3-' + activeStyle + '-custom.svg';
   a.click();
 }
 
