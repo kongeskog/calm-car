@@ -15,6 +15,7 @@ import kotlinx.coroutines.launch
 /** The one car the app shows, and everything in progress on it. All state changes happen on the main thread. */
 object Repo {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var looking: kotlinx.coroutines.Job? = null
     private lateinit var link: CarLink
 
     /** True when the demo car was asked for on a phone that is set up with a real one. */
@@ -142,7 +143,9 @@ object Repo {
         if (wantsNearby() != nearbyOnly) pick()
         if (unset) return
         // With both ways set up, find out now whether the car is near, before anything is tapped.
-        if (!demo && !nearbyOnly && Store.bluetoothAdded) scope.launch { runCatching { Bluetooth.look(Store.app, Store.vin) } }
+        if (!demo && !nearbyOnly && Store.bluetoothAdded && looking?.isActive != true) {
+            looking = scope.launch { runCatching { Bluetooth.look(Store.app, Store.vin) } }
+        }
         if (signedOut) return
         // Bluetooth alone has nothing to read until this phone is a key and may use Bluetooth.
         if (nearbyOnly && (!Store.bluetoothAdded || !Bluetooth.granted(Store.app))) return
