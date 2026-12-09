@@ -181,6 +181,13 @@ object Bluetooth {
                     held = null
                 }
                 throw e
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // Cancelling a background read or position check must never tear down the pinned phone-key link.
+                if (pinned && link.alive) keep(link, vin) else {
+                    link.close()
+                    held = null
+                }
+                throw e
             } catch (e: Throwable) {
                 if (pinned && link.alive && e is CarError) {
                     keep(link, vin)
@@ -265,6 +272,7 @@ object Bluetooth {
      */
     private suspend fun <T : Any> transact(
         link: BleLink, vin: String, encoded: Encoded, quick: Boolean, asking: Boolean,
+        attempts: Int = 3, timeoutMs: Long = ANSWER_MS,
         silence: () -> String = { "The car did not answer" }, read: (ByteArray) -> T?,
     ): T {
         val slot = encoded.domain.number + SLOT
@@ -272,7 +280,7 @@ object Bluetooth {
         fun save() = Store.saveSession(vin, slot, session.export())
         val unsure = if (asking) "" else " The car may still have acted."
         var last: Exception = CarError("The car did not answer")
-        repeat(3) { attempt ->
+        repeat(attempts) { attempt ->
             if (attempt > 0) delay(700)
             var resynced = false
             try {
@@ -282,7 +290,7 @@ object Bluetooth {
                 link.send(out.message.toByteArray())
                 while (true) {
                     // Silence after an acknowledgement proves nothing.
-                    val reply = answer(link, out, ANSWER_MS) ?: throw CarError(silence())
+                    val reply = answer(link, out, timeoutMs) ?: throw CarError(silence())
                     resynced = session.accept(out, reply)
                     if (resynced) save()
                     read(session.open(out, reply))?.let { return it }
@@ -347,11 +355,13 @@ object Bluetooth {
     }
 
     /** What the car's security system knows: locks, doors, and whether the rest of the car is asleep. It never sleeps itself. */
-    private suspend fun status(link: BleLink, vin: String, quick: Boolean = false): Vcsec.VehicleStatus {
+    private suspend fun status(
+        link: BleLink, vin: String, quick: Boolean = false, attempts: Int = 3, timeoutMs: Long = ANSWER_MS,
+    ): Vcsec.VehicleStatus {
         val ask = Vcsec.UnsignedMessage.newBuilder().setInformationRequest(
             Vcsec.InformationRequest.newBuilder().setInformationRequestType(Vcsec.InformationRequestType.INFORMATION_REQUEST_TYPE_GET_STATUS),
         ).build().toByteArray()
-        return transact(link, vin, Encoded(Domain.DOMAIN_VEHICLE_SECURITY, ask), quick, asking = true) { reply ->
+        return transact(link, vin, Encoded(Domain.DOMAIN_VEHICLE_SECURITY, ask), quick, asking = true, attempts = attempts, timeoutMs = timeoutMs) { reply ->
             val m = Vcsec.FromVCSECMessage.parseFrom(reply)
             if (m.hasNominalError()) throw CarError("The car refused: ${words(m.nominalError.genericError.name.removePrefix("GENERICERROR_"))}")
             if (m.hasVehicleStatus()) m.vehicleStatus else null
@@ -361,16 +371,19 @@ object Bluetooth {
     private fun Vcsec.VehicleStatus.asleep() = vehicleSleepStatus == Vcsec.VehicleSleepStatus_E.VEHICLE_SLEEP_STATUS_ASLEEP
 
     /** One kind of data from the car's main computer, which has to be awake. */
-    private suspend fun data(link: BleLink, vin: String, ask: CarServer.GetVehicleData.Builder.() -> Unit): Vehicle.VehicleData {
+    private suspend fun data(
+        link: BleLink, vin: String, attempts: Int = 3, timeoutMs: Long = ANSWER_MS,
+        ask: CarServer.GetVehicleData.Builder.() -> Unit,
+    ): Vehicle.VehicleData {
         val action = CarServer.Action.newBuilder().setVehicleAction(
             CarServer.VehicleAction.newBuilder().setGetVehicleData(CarServer.GetVehicleData.newBuilder().apply(ask)),
         ).build().toByteArray()
-        return transact(link, vin, Encoded(Domain.DOMAIN_INFOTAINMENT, action), quick = false, asking = true) { reply ->
+        return transact(link, vin, Encoded(Domain.DOMAIN_INFOTAINMENT, action), quick = false, asking = true, attempts = attempts, timeoutMs = timeoutMs) { reply ->
             val response = CarServer.Response.parseFrom(reply)
             if (response.actionStatus.result == CarServer.OperationStatus_E.OPERATIONSTATUS_ERROR) {
                 throw CarError("The car refused: ${response.actionStatus.resultReason.plainText.ifBlank { "no reason given" }}")
             }
-            response.vehicleData
+            if (response.hasVehicleData()) response.vehicleData else null
         }
     }
 
@@ -382,9 +395,38 @@ object Bluetooth {
         val status = status(link, vin, quick)
         if (status.asleep()) return@near NearReading(status, null)
         val all = Vehicle.VehicleData.newBuilder()
-        all.mergeFrom(data(link, vin) { setGetChargeState(CarServer.GetChargeState.getDefaultInstance()) })
-        all.mergeFrom(data(link, vin) { setGetClimateState(CarServer.GetClimateState.getDefaultInstance()) })
-        all.mergeFrom(data(link, vin) { setGetClosuresState(CarServer.GetClosuresState.getDefaultInstance()) })
+        val core = listOf<Pair<String, CarServer.GetVehicleData.Builder.() -> Unit>>(
+            "charge" to { setGetChargeState(CarServer.GetChargeState.getDefaultInstance()) },
+            "climate" to { setGetClimateState(CarServer.GetClimateState.getDefaultInstance()) },
+            "closures" to { setGetClosuresState(CarServer.GetClosuresState.getDefaultInstance()) },
+        )
+        var got = 0
+        var lastError: CarError? = null
+        for ((name, ask) in core) {
+            if (!link.alive) break
+            try {
+                all.mergeFrom(data(link, vin, ask = ask))
+                got++
+            } catch (e: CarError) {
+                lastError = e
+                Log.i("Car", "bluetooth: $name missing: ${e.message}")
+            }
+        }
+        if (got == 0) throw lastError ?: CarError("The car did not answer")
+        if (all.hasClosuresState()) {
+            val c = all.closuresState
+            val hasAll = c.hasWindowOpenDriverFront() && c.hasWindowOpenPassengerFront() &&
+                c.hasWindowOpenDriverRear() && c.hasWindowOpenPassengerRear()
+            val anyOpen = c.windowOpenDriverFront || c.windowOpenPassengerFront ||
+                c.windowOpenDriverRear || c.windowOpenPassengerRear
+            if (whole || !hasAll || anyOpen) {
+                Log.i(
+                    "Car",
+                    "bluetooth: closures win has=(fd=${c.hasWindowOpenDriverFront()},fp=${c.hasWindowOpenPassengerFront()},rd=${c.hasWindowOpenDriverRear()},rp=${c.hasWindowOpenPassengerRear()})" +
+                        " open=(fd=${c.windowOpenDriverFront},fp=${c.windowOpenPassengerFront},rd=${c.windowOpenDriverRear},rp=${c.windowOpenPassengerRear})",
+                )
+            }
+        }
         val extras = listOf<CarServer.GetVehicleData.Builder.() -> Unit>(
             { setGetLocationState(CarServer.GetLocationState.getDefaultInstance()) },
             { setGetDriveState(CarServer.GetDriveState.getDefaultInstance()) },
@@ -396,7 +438,7 @@ object Bluetooth {
         if (whole) for (extra in extras) {
             if (!link.alive) break
             try {
-                all.mergeFrom(data(link, vin, extra))
+                all.mergeFrom(data(link, vin, ask = extra))
             } catch (e: CarError) {
                 Log.i("Car", "bluetooth: part of the reading is missing: ${e.message}")
             }
@@ -404,10 +446,25 @@ object Bluetooth {
         NearReading(status, all.build())
     }
 
-    /** Where the car is, asked of the car itself. Null if it is asleep, which it is left, or does not say. */
-    suspend fun position(context: Context, vin: String): Position? = near(context, vin) { link ->
-        if (status(link, vin).asleep()) return@near null
-        positionOf(data(link, vin) { setGetLocationState(CarServer.GetLocationState.getDefaultInstance()) })
+    /**
+     * Where the car is, asked of the car itself over an already-open Bluetooth connection. Null if not
+     * connected, asleep (which it is left), or it does not answer quickly. Holds a brief wakelock so a
+     * background status tick never suspends mid-request while holding [gate] against a handle pull.
+     */
+    suspend fun position(context: Context, vin: String): Position? {
+        if (!connected(vin)) return null
+        val wake = context.getSystemService(android.os.PowerManager::class.java)
+            ?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "car:ble_pos")
+            ?.apply { setReferenceCounted(false) }
+        runCatching { wake?.acquire(8_000) }
+        return try {
+            near(context, vin) { link ->
+                if (!link.alive || status(link, vin, attempts = 1, timeoutMs = 3_000L).asleep()) return@near null
+                positionOf(data(link, vin, attempts = 1, timeoutMs = 4_000L) { setGetLocationState(CarServer.GetLocationState.getDefaultInstance()) })
+            }
+        } finally {
+            if (wake?.isHeld == true) runCatching { wake.release() }
+        }
     }
 
     /** Wakes the car's main computer and waits for it. True once it is up. */
@@ -447,6 +504,7 @@ object Bluetooth {
      */
     suspend fun attend(
         context: Context, vin: String, car: BluetoothDevice?, still: () -> Boolean,
+        onConnected: () -> Unit = {},
         onStatus: (Vcsec.VehicleStatus) -> Unit, note: (String) -> Unit,
     ) {
         val slot = Domain.DOMAIN_VEHICLE_SECURITY.number + SLOT
@@ -468,51 +526,68 @@ object Bluetooth {
             note("could not connect: ${e.message}")
             return
         }
+        onConnected()
         // The car sends each request twice, once bare and once in a routable message. One answer is enough.
         var answered: com.google.protobuf.ByteString? = null
         try {
             for (frame in link.unprompted) {
-                val request = readPassive(frame)
-                if (request == null) {
-                    val status = readStatus(frame)
-                    if (status == null) {
-                        note("car said ${frame.hexString()}")
-                    } else {
-                        locked = status.vehicleLockState == Vcsec.VehicleLockState_E.VEHICLELOCKSTATE_LOCKED
-                        onStatus(status)
-                        note("car is ${words(status.vehicleLockState.name.removePrefix("VEHICLELOCKSTATE_"))}")
-                    }
-                    continue
-                }
-                if (request.sessionInfo.token == answered) continue
-                answered = request.sessionInfo.token
-                val refuse = locked && still()
-                note(
-                    "asked for ${words(request.requestedLevel.name.removePrefix("AUTHENTICATION_LEVEL_"))}" +
-                        " because ${request.reasonsForAuthList.joinToString { words(it.name.removePrefix("AUTHENTICATIONREASON_")) }.ifBlank { "nothing given" }}" +
-                        if (refuse) "; refusing, the phone has not moved" else "; answering yes",
-                )
                 try {
-                    gate.withLock {
-                        val session = session()
-                        if (!session.ready) handshake(link, session)
-                        val out = session.authorize(passiveAnswer(request, refuse), LIFETIME)
-                        Store.saveSession(vin, slot, session.export())
-                        link.send(out.message.toByteArray())
-                        val back = answer(link, out, 2_000)
-                        note(
-                            when {
-                                back == null -> "no answer to the reply"
-                                back.signedMessageStatus.signedMessageFault != MessageFault_E.MESSAGEFAULT_ERROR_NONE ->
-                                    "car rejected the reply: ${words(back.signedMessageStatus.signedMessageFault.name)}"
-                                else -> "car took the reply"
-                            },
-                        )
+                    val request = readPassive(frame)
+                    if (request == null) {
+                        val status = readStatus(frame)
+                        if (status == null) {
+                            note("car said ${frame.hexString()}")
+                        } else {
+                            locked = status.vehicleLockState == Vcsec.VehicleLockState_E.VEHICLELOCKSTATE_LOCKED
+                            onStatus(status)
+                            note("car is ${words(status.vehicleLockState.name.removePrefix("VEHICLELOCKSTATE_"))}")
+                        }
+                        continue
                     }
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    note("reply failed: ${e.message ?: e.javaClass.simpleName}")
+                    if (request.sessionInfo.token == answered) continue
+                    val refuse = locked && still()
+                    note(
+                        "asked for ${words(request.requestedLevel.name.removePrefix("AUTHENTICATION_LEVEL_"))}" +
+                            " because ${request.reasonsForAuthList.joinToString { words(it.name.removePrefix("AUTHENTICATIONREASON_")) }.ifBlank { "nothing given" }}" +
+                            if (refuse) "; refusing, the phone has not moved" else "; answering yes",
+                    )
+                    try {
+                        gate.withLock {
+                            val session = session()
+                            val payload = passiveAnswer(request, refuse)
+                            for (attempt in 1..2) {
+                                if (!session.ready) handshake(link, session)
+                                val out = session.authorize(payload, LIFETIME)
+                                Store.saveSession(vin, slot, session.export())
+                                link.send(out.message.toByteArray())
+                                val back = answer(link, out, 2_000)
+                                if (back == null) {
+                                    note("no answer to the reply")
+                                    break
+                                }
+                                val resynced = runCatching { session.accept(out, back) }.getOrDefault(false)
+                                if (resynced) Store.saveSession(vin, slot, session.export())
+                                val fault = back.signedMessageStatus.signedMessageFault
+                                if (fault == MessageFault_E.MESSAGEFAULT_ERROR_NONE) {
+                                    answered = request.sessionInfo.token
+                                    note("car took the reply")
+                                    break
+                                }
+                                note("car rejected the reply: ${words(fault.name.removePrefix("MESSAGEFAULT_ERROR_"))}")
+                                if (fault !in AGAIN || attempt == 2) break
+                                if (!resynced) {
+                                    session.forget()
+                                    Store.saveSession(vin, slot, null)
+                                }
+                            }
+                        }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        note("reply failed: ${e.message ?: e.javaClass.simpleName}")
+                    }
+                } finally {
+                    link.finishUnprompted()
                 }
             }
         } finally {

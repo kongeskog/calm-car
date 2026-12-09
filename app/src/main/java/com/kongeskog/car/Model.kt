@@ -4,6 +4,9 @@ import org.json.JSONObject
 
 enum class Charging { DISCONNECTED, STOPPED, STARTING, CHARGING, COMPLETE, NO_POWER, UNKNOWN }
 
+/** Whether a powered rear trunk is currently moving, so a second tap does not pause it mid-way. */
+enum class TrunkMotion { NONE, OPENING, CLOSING }
+
 /** Climate that stays on after leaving the car. [api] is the name Tesla reports. */
 enum class Keeper(val label: String, val api: String) {
     OFF("Off", "off"), KEEP("Keep on", "keep"), DOG("Dog", "dog"), CAMP("Camp", "camp"),
@@ -78,6 +81,7 @@ data class CarState(
     val rearLeftDoorOpen: Boolean = false,
     val rearRightDoorOpen: Boolean = false,
     val trunkOpen: Boolean? = null,
+    val trunkMotion: TrunkMotion = TrunkMotion.NONE,
     val frunkOpen: Boolean? = null,
     val windowsOpen: Boolean? = null,
     val frontLeftWindowOpen: Boolean = false,
@@ -188,6 +192,11 @@ fun parseState(o: JSONObject): CarState {
         rearLeftDoorOpen = open("dr") == true,
         rearRightDoorOpen = open("pr") == true,
         trunkOpen = open("rt"),
+        trunkMotion = when (vehicle.text("rt_motion")) {
+            "opening" -> TrunkMotion.OPENING
+            "closing" -> TrunkMotion.CLOSING
+            else -> TrunkMotion.NONE
+        },
         frunkOpen = open("ft"),
         windowsOpen = if (windows.isEmpty()) null else windows.any { it },
         frontLeftWindowOpen = open("fd_window") == true,

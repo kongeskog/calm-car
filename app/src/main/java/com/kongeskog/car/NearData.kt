@@ -144,10 +144,22 @@ fun nearJson(vin: String, status: Vcsec.VehicleStatus?, data: Vehicle.VehicleDat
             door("dr", c.rearDriverDoor)
             door("pr", c.rearPassengerDoor)
             door("rt", c.rearTrunk)
+            when (c.rearTrunk) {
+                Vcsec.ClosureState_E.CLOSURESTATE_OPENING -> vehicle.put("rt_motion", "opening")
+                Vcsec.ClosureState_E.CLOSURESTATE_CLOSING -> vehicle.put("rt_motion", "closing")
+                Vcsec.ClosureState_E.CLOSURESTATE_CLOSED,
+                Vcsec.ClosureState_E.CLOSURESTATE_OPEN,
+                Vcsec.ClosureState_E.CLOSURESTATE_AJAR,
+                Vcsec.ClosureState_E.CLOSURESTATE_FAILED_UNLATCH -> vehicle.remove("rt_motion")
+                Vcsec.ClosureState_E.CLOSURESTATE_UNKNOWN,
+                Vcsec.ClosureState_E.UNRECOGNIZED -> {}
+            }
             door("ft", c.frontTrunk)
             val fromChargeState = data != null && data.hasChargeState() && data.chargeState.hasChargePortDoorOpen()
             if (!fromChargeState) open(c.chargePort)?.let { o.child("charge_state").put("charge_port_door_open", it) }
         }
+    } else {
+        vehicle.remove("rt_motion")
     }
 
     if (data != null && data.hasDriveState() && data.driveState.hasOdometerInHundredthsOfAMile()) {
