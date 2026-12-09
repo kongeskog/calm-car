@@ -24,17 +24,22 @@ import com.tesla.generated.universalmessage.UniversalMessage.MessageFault_E
 import com.tesla.generated.universalmessage.UniversalMessage.RoutableMessage
 import com.tesla.generated.vcsec.Vcsec
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
@@ -62,6 +67,22 @@ internal class BleLink(
     private var gatt: BluetoothGatt? = null
     private var toCar: BluetoothGattCharacteristic? = null
     private var block = 20
+    private val wake = context.getSystemService(android.os.PowerManager::class.java)
+        ?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "car:ble")
+        ?.apply { setReferenceCounted(false) }
+    private val pendingUnprompted = AtomicInteger(0)
+
+    internal fun letSleep() {
+        if (wake?.isHeld == true) runCatching { wake?.release() }
+    }
+
+    /** Releases the unprompted-frame wakelock only once every queued unprompted frame has been handled. */
+    internal fun finishUnprompted() {
+        if (pendingUnprompted.decrementAndGet() <= 0) {
+            pendingUnprompted.set(0)
+            letSleep()
+        }
+    }
 
     /** True from the moment the car can be talked to until the connection goes. */
     @Volatile var alive = false
@@ -123,7 +144,26 @@ internal class BleLink(
 
         @Deprecated("the form of this callback that exists on Android 12")
         override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic) {
-            c.value?.let { piece -> frames.take(piece).forEach { (if (isAnswer(it)) incoming else unprompted).trySend(it) } }
+            c.value?.let { piece ->
+                val ready = frames.take(piece)
+                if (ready.isEmpty()) {
+                    // Multi-chunk indication still arriving: keep the CPU awake briefly until the rest lands.
+                    runCatching { wake?.acquire(2_000) }
+                    return
+                }
+                var woke = false
+                ready.forEach { frame ->
+                    if (isAnswer(frame)) {
+                        incoming.trySend(frame)
+                    } else {
+                        // Hold a brief wakelock while the CPU wakes to answer a handle pull.
+                        runCatching { wake?.acquire(10_000) }
+                        woke = true
+                        if (unprompted.trySend(frame).isSuccess) pendingUnprompted.incrementAndGet()
+                    }
+                }
+                if (!woke && pendingUnprompted.get() == 0) letSleep()
+            }
         }
     }
 
@@ -195,14 +235,20 @@ internal class BleLink(
     suspend fun send(message: ByteArray) {
         val g = gatt ?: throw CarError("Not connected to the car")
         val c = toCar ?: throw CarError("Not connected to the car")
-        for (chunk in bleChunks(message, block)) {
-            val done = CompletableDeferred<Boolean>().also { wrote = it }
-            c.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-            c.value = chunk
-            if (!g.writeCharacteristic(c) || withTimeoutOrNull(WRITE_MS) { done.await() } != true) {
-                throw CarError("Could not send to the car")
+        currentCoroutineContext().ensureActive()
+        // Once the first chunk is on the wire, finish the rest of the frame so cancelling a caller
+        // never leaves a half-sent message on a pinned phone-key connection.
+        withContext(NonCancellable) {
+            for (chunk in bleChunks(message, block)) {
+                val done = CompletableDeferred<Boolean>().also { wrote = it }
+                c.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                c.value = chunk
+                if (!g.writeCharacteristic(c) || withTimeoutOrNull(WRITE_MS) { done.await() } != true) {
+                    throw CarError("Could not send to the car")
+                }
             }
         }
+        currentCoroutineContext().ensureActive()
     }
 
     /** The next whole message from the car, or null if none comes in time. Throws if the connection has gone. */
@@ -212,6 +258,7 @@ internal class BleLink(
 
     fun close() {
         alive = false
+        pendingUnprompted.set(0)
         ready.completeExceptionally(Dropped())
         wrote?.complete(false)
         incoming.close()
@@ -220,6 +267,7 @@ internal class BleLink(
         gatt = null
         runCatching { g?.disconnect() }
         runCatching { g?.close() }
+        letSleep()
     }
 
     private companion object {

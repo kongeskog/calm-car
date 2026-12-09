@@ -157,7 +157,11 @@ fun CarState.notices(): List<String> = buildList {
         1 -> add("${doorsOpen[0]} open")
         else -> add("${doorsOpen.size} doors open")
     }
-    if (trunkOpen == true) add("Trunk open")
+    when {
+        trunkMotion == TrunkMotion.OPENING -> add("Trunk opening")
+        trunkMotion == TrunkMotion.CLOSING -> add("Trunk closing")
+        trunkOpen == true -> add("Trunk open")
+    }
     if (frunkOpen == true) add("Frunk open")
     if (windowsOpen == true) add("Windows open")
     if (tireWarning) add("Check tires")
@@ -304,9 +308,9 @@ fun Value(text: String) = TextMMD(text, style = MaterialTheme.typography.bodyLar
  * button shows that it is on its way, and every other control waits until the car has answered.
  */
 @Composable
-fun ActionRow(label: String, action: String?, command: Command, bold: Boolean = false, icon: ImageVector? = null) {
+fun ActionRow(label: String, action: String?, command: Command, bold: Boolean = false, icon: ImageVector? = null, busy: Boolean = false) {
     LineRow(label, bold, icon) {
-        if (action != null) SmallButton(action, Repo.busy == null, busy = Repo.pending == command) { Repo.run(command) }
+        if (action != null) SmallButton(action, Repo.busy == null && !busy, busy = busy || Repo.pending == command) { Repo.run(command) }
     }
 }
 
