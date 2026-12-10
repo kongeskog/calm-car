@@ -143,15 +143,19 @@ enum class QuickControl(val label: String, val shortLabel: String) {
     }
 
     /** Reason not to send right now without waking or billing the car, or null when ready. */
-    fun blocked(car: CarState): String? = when (this) {
-        TRUNK -> when (car.trunkMotion) {
-            TrunkMotion.OPENING -> "Trunk is opening"
-            TrunkMotion.CLOSING -> "Trunk is closing"
-            TrunkMotion.NONE -> null
+    fun blocked(car: CarState): String? {
+        if (car.inService) return "Car is in service"
+        if (car.serviceMode) return "Car is in service mode"
+        return when (this) {
+            TRUNK -> when (car.trunkMotion) {
+                TrunkMotion.OPENING -> "Trunk is opening"
+                TrunkMotion.CLOSING -> "Trunk is closing"
+                TrunkMotion.NONE -> null
+            }
+            FRUNK -> if (car.frunkOpen == true) "Frunk is already open" else null
+            CHARGE -> if (!car.pluggedIn) "Not plugged in" else null
+            else -> null
         }
-        FRUNK -> if (car.frunkOpen == true) "Frunk is already open" else null
-        CHARGE -> if (!car.pluggedIn) "Not plugged in" else null
-        else -> null
     }
 
     companion object {

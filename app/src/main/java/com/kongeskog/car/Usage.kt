@@ -50,7 +50,8 @@ object Usage {
 
     /** Which of Tesla's billed categories a request falls in, or null if it is free. */
     fun kind(path: String): Kind? = when {
-        path.contains("/vehicle_data?") || path.endsWith("/vehicle_data") -> Kind.READ
+        path.contains("/vehicle_data?") || path.endsWith("/vehicle_data") ||
+            path.endsWith("/service_data") || path.endsWith("/recent_alerts") -> Kind.READ
         path.endsWith("/signed_command") -> Kind.COMMAND
         path.endsWith("/wake_up") -> Kind.WAKE
         else -> null

@@ -28,12 +28,23 @@ class MainActivity : ComponentActivity() {
         return intent.getBooleanExtra("demo", false)
     }
 
+    private fun applyRequestedVin(intent: Intent?, demo: Boolean) {
+        if (demo || intent == null) return
+        if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
+        val requested = intent.getStringExtra(ChargeWatch.EXTRA_VIN)?.trim()?.uppercase().orEmpty()
+        if (requested.isNotBlank() && Store.savedCar(requested) != null && requested != Store.vin) {
+            Store.chooseCar(requested)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Store.init(this)
-        // `adb shell am start -n com.kongeskog.car/.MainActivity --ez demo true` shows the made-up car for this
+        val demo = wantsDemo(intent)
+        applyRequestedVin(intent, demo)
+        // `adb shell am start -n com.kongeskog.car/.MainActivity --ez demo true` shows made-up cars for this
         // launch only, whatever the phone is set up with: for screenshots, and for trying things safely.
-        Repo.init(forceDemo = wantsDemo(intent))
+        Repo.init(forceDemo = demo)
         setContent {
             ThemeMMD {
                 CompositionLocalProvider(LocalResumed provides resumed) { App() }
@@ -45,7 +56,15 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         val demo = wantsDemo(intent)
-        if (demo != Repo.demo) Repo.init(forceDemo = demo)
+        val requested = if (!demo && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
+            intent.getStringExtra(ChargeWatch.EXTRA_VIN)?.trim()?.uppercase().orEmpty()
+        } else ""
+        if (demo != Repo.demo) {
+            applyRequestedVin(intent, demo)
+            Repo.init(forceDemo = demo)
+        } else if (requested.isNotBlank() && Store.savedCar(requested) != null && requested != Store.vin) {
+            Repo.choose(requested)
+        }
     }
 
     override fun onResume() {
@@ -71,13 +90,25 @@ class MainActivity : ComponentActivity() {
 private fun App() {
     val stack = remember { mutableStateListOf<Page>() }
     var quickControlsSlot by remember { mutableStateOf<Int?>(null) }
+    var editingVin by remember { mutableStateOf("") }
     fun pop() {
         if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex)
+    }
+    fun popToHome() {
+        stack.clear()
     }
     val open: (Page) -> Unit = { stack.add(it) }
     val openQuickControls: (Int?) -> Unit = { slot ->
         quickControlsSlot = slot
         stack.add(Page.QUICK_CONTROLS)
+    }
+    val openEditCar: (String) -> Unit = { vin ->
+        editingVin = vin
+        stack.add(Page.EDIT_CAR)
+    }
+    val openModelPicker: (String) -> Unit = { vin ->
+        editingVin = vin
+        stack.add(Page.CAR_MODEL)
     }
     BackHandler(stack.isNotEmpty()) { pop() }
 
@@ -95,14 +126,38 @@ private fun App() {
             Page.CAR_PREVIEW -> CarPreviewScreen(::pop)
             Page.QUICK_CONTROLS -> QuickControlsScreen(quickControlsSlot, ::pop)
             Page.MEDIA -> MediaScreen(::pop)
-            Page.CAR -> AboutCarScreen(::pop)
+            Page.CAR -> AboutCarScreen(
+                onBack = ::pop,
+                onModel = { openModelPicker(Repo.activeVin()) },
+                onAlerts = { open(Page.ALERTS) },
+            )
+            Page.ALERTS -> AlertsScreen(::pop)
             Page.LOCATION -> LocationScreen(::pop)
-            Page.SETTINGS -> SettingsScreen(::pop, onCar = { open(Page.CAR) }, onTesla = { open(Page.ACCOUNT) }, onBluetooth = { open(Page.BLUETOOTH) }, onCars = { open(Page.CARS) }, onUnits = { open(Page.UNITS) })
+            Page.SETTINGS -> SettingsScreen(
+                onBack = ::pop,
+                onCar = { open(Page.CAR) },
+                onTesla = { open(Page.ACCOUNT) },
+                onBluetooth = { open(Page.BLUETOOTH) },
+                onCars = { open(Page.CARS) },
+                onUnits = { open(Page.UNITS) },
+            )
             Page.UNITS -> UnitsScreen(::pop)
-            Page.VIN -> VinScreen(::pop)
+            Page.ADD_CAR -> AddCarScreen(onBack = ::pop, onAdded = { pop() })
+            Page.EDIT_CAR -> EditCarScreen(
+                vin = editingVin,
+                onBack = ::pop,
+                onModel = { openModelPicker(editingVin) },
+                onRemoved = { if (Store.savedCars.isEmpty()) popToHome() else pop() },
+            )
+            Page.CAR_MODEL -> CarModelScreen(vin = editingVin, onBack = ::pop)
             Page.COST -> CostScreen(::pop)
-            Page.CARS -> CarsScreen(::pop)
-            Page.BLUETOOTH -> BluetoothScreen(::pop, onVin = { open(Page.VIN) })
+            Page.CARS -> CarsScreen(
+                onBack = ::pop,
+                onPicked = ::popToHome,
+                onAdd = { open(Page.ADD_CAR) },
+                onEdit = openEditCar,
+            )
+            Page.BLUETOOTH -> BluetoothScreen(::pop, onAddCar = { open(Page.ADD_CAR) })
             Page.KEYS -> KeysScreen(::pop)
             Page.ACCOUNT -> AccountScreen(::pop, onKeys = { open(Page.KEYS) }, onCost = { open(Page.COST) })
             null -> HomeScreen(open, openQuickControls)

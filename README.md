@@ -49,13 +49,15 @@ The screenshots show a made-up car, not a real one.
 
 ## What it does
 
-- **Home:** a black-and-white Model 3 illustration ([interactive preview](https://kongeskog.github.io/calm-car/))
-  showing live locks (folded mirrors), doors, vented windows, frunk, trunk, charge port, charging cable, climate
-  airflow, sentry mode and headlight flash; compact battery readout (percent or range) and charge bar with the
-  limit marked (tap it for Charging); one status line (parked, driving, asleep, charging, open
-  doors/trunks/windows, sentry, or "Last seen 1h ago"); and four customizable one-tap quick controls (lock,
-  climate, charge port and trunk by default—long-press any button to replace or swap them with a tap).
-  The icon is the state, and a heavier border marks what is on or open.
+- **Home:** a black-and-white vehicle illustration ([interactive preview](https://kongeskog.github.io/calm-car/))
+  matching your Tesla model (Model 3, Model 3 2024+, Model Y, Model Y 2025+, Model S, Model X with Falcon Wing
+  doors, and Cybertruck — detected automatically or selectable per car) showing live locks (folded mirrors),
+  doors, vented windows, frunk, trunk, charge port, charging cable, climate airflow, sentry mode and headlight
+  flash; compact battery readout (percent or range) and charge bar with the limit marked (tap it for Charging);
+  one status line (parked, driving, asleep, charging, open doors/trunks/windows, sentry, or "Last seen 1h ago");
+  tap the car name when you have several vehicles to switch instantly; and four customizable one-tap quick
+  controls (lock, climate, charge port and trunk by default—long-press any button to replace or swap them with
+  a tap). The icon is the state, and a heavier border marks what is on or open.
 - **Climate:** inside and outside temperature, on and off, set temperature, defrost, seat and steering wheel
   heaters, keep-on, dog and camp modes, cabin overheat protection and the temperature it steps in at.
 - **Charging:** battery percentage and range, status, start and stop, power and energy added, charge limit,
@@ -67,9 +69,14 @@ The screenshots show a made-up car, not a real one.
   ago, with Open in Maps. A maps app that takes
   `geo:` links opens on the spot. Mudita's Maps takes no links, so for it the coordinates are copied and Maps
   is opened to paste them into its search.
-- **More** (the gear): odometer, tire pressures, software version, installing a waiting update, Bluetooth,
-  the Tesla account (including what the month has cost), units, and switching between cars if the account
-  has several.
+- **Multiple vehicles:** switch between vehicles from the Home header or under **More → Cars**. Works with
+  multiple vehicles on a Tesla account, multiple Bluetooth-only vehicles (added by VIN with custom nicknames),
+  or a mix of both. Cached state, location, schedules, charge notifications, phone-key pairing, and visual
+  models are kept independently per vehicle, and **Unlock on approach** can stay ready for multiple paired cars
+  at once (including two cars in the same garage) with a per-car toggle.
+- **More** (the gear): vehicle list and management, car details (model, odometer, tire pressures, software
+  version, installing a waiting update), Bluetooth, the Tesla account (including what the month has cost), and
+  units.
 - **On the home screen**, if [Kalmer](https://github.com/kongeskog/kalmer) launcher is installed and you turn
   it on (the gear, Show on home screen): the battery level and whether the car is locked are shared with
   Kalmer so it can show them beside the weather. Where the car is, is never offered.
@@ -353,8 +360,8 @@ otherwise.
 
 ## Not done
 
-- One car at a time. An account with several can switch between them.
-- One warming and one charging schedule, set from the phone; schedules made in the car are not shown.
+- Multiple separate Tesla accounts at once (one Tesla account plus any number of Bluetooth-only vehicles are supported).
+- One warming and one charging schedule per vehicle, set from the phone; schedules made in the car are not shown.
 - No valet mode, speed limit, PIN to drive or nearby chargers.
 - No boombox: Tesla's command protocol has no message for it. No HomeLink.
 - No notifications other than for charging, and those need a Tesla account.

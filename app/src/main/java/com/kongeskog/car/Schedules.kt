@@ -78,8 +78,9 @@ private fun CarState.summary(s: Schedule?) = when {
 /** The two things the car can do at a set time. Each is one schedule, set from this phone. */
 @Composable
 fun SchedulesScreen(onBack: () -> Unit, open: (Page) -> Unit) = CarScreen("Schedule", onBack) { car, _ ->
-    LineRow(Timed.WARM.label, icon = Icons.Outlined.Thermostat, onClick = { open(Page.WARM_AT) }) { Value(car.summary(Store.schedule(Timed.WARM))) }
-    LineRow(Timed.CHARGE.label, icon = Icons.Outlined.Bolt, onClick = { open(Page.CHARGE_AT) }) { Value(car.summary(Store.schedule(Timed.CHARGE))) }
+    val vin = Repo.activeVin()
+    LineRow(Timed.WARM.label, icon = Icons.Outlined.Thermostat, onClick = { open(Page.WARM_AT) }) { Value(car.summary(Store.schedule(Timed.WARM, vin))) }
+    LineRow(Timed.CHARGE.label, icon = Icons.Outlined.Bolt, onClick = { open(Page.CHARGE_AT) }) { Value(car.summary(Store.schedule(Timed.CHARGE, vin))) }
 }
 
 /**
@@ -89,10 +90,10 @@ fun SchedulesScreen(onBack: () -> Unit, open: (Page) -> Unit) = CarScreen("Sched
  */
 @Composable
 fun ScheduleScreen(kind: Timed, onBack: () -> Unit) = CarScreen(kind.label, onBack) { car, idle ->
-    val saved = Store.schedule(kind)
-    var on by remember { mutableStateOf(saved?.enabled ?: true) }
-    var minutes by remember { mutableStateOf(saved?.minutes ?: if (kind == Timed.WARM) 7 * 60 + 30 else 23 * 60) }
-    var days by remember { mutableStateOf(saved?.days ?: Schedule.EVERY_DAY) }
+    val saved = Store.schedule(kind, Repo.activeVin())
+    var on by remember(car.vin) { mutableStateOf(saved?.enabled ?: true) }
+    var minutes by remember(car.vin) { mutableStateOf(saved?.minutes ?: if (kind == Timed.WARM) 7 * 60 + 30 else 23 * 60) }
+    var days by remember(car.vin) { mutableStateOf(saved?.days ?: Schedule.EVERY_DAY) }
     val wanted = Schedule(saved?.id ?: nowSeconds(), minutes, days, on)
     LineRow("On", bold = true) { SwitchMMD(checked = on, onCheckedChange = { on = it }, enabled = idle) }
     LineRow("Time") {
