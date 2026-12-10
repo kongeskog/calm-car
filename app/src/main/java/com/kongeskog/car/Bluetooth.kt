@@ -71,12 +71,19 @@ object Bluetooth {
     /** How long an unpinned connection is kept after use, so a wake, command and confirmation read share one. */
     private const val HOLD_MS = 20_000L
 
+    /** Minimum spacing between foreground [look] scans for the same VIN, preventing rapid switch scan bursts. */
+    private const val LOOK_COOLDOWN_MS = 20_000L
+
+    /** How long [PhoneKeyService] must have been scanning for a VIN before we assume it is out of range. */
+    private const val PASSIVE_AWAY_MS = 10_000L
+
     private class CarChannel {
         val gate = Mutex()
         @Volatile var held: BleLink? = null
         @Volatile var pinned = false
         var letGo: Job? = null
         @Volatile var awayUntil = 0L
+        @Volatile var lookedAt = 0L
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -100,9 +107,21 @@ object Bluetooth {
     /**
      * Listens briefly for [vin] without connecting, so that by the time something is tapped the app knows
      * whether Bluetooth is worth trying first. Run when the app comes to the front.
+     *
+     * Skips launching a duplicate scan when [PhoneKeyService] is already actively scanning for [vin]
+     * (marking [vin] away if the background scan has heard nothing for [PASSIVE_AWAY_MS]), and spaces
+     * repeated scans for the same VIN by [LOOK_COOLDOWN_MS] to avoid scan bursts when switching cars.
      */
     suspend fun look(context: Context, vin: String) {
         if (!granted(context) || vin.isBlank() || connected(vin)) return
+        PhoneKeyService.scanningForMs(vin)?.let { elapsed ->
+            if (elapsed >= PASSIVE_AWAY_MS) heard(vin, false)
+            return
+        }
+        val ch = channel(vin)
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (ch.lookedAt != 0L && now - ch.lookedAt < LOOK_COOLDOWN_MS) return
+        ch.lookedAt = now
         BleLink(context, vin, QUICK_SCAN_MS).heard()?.let { heard(vin, it) }
     }
 
@@ -124,6 +143,7 @@ object Bluetooth {
                 ch.held?.close()
                 ch.held = null
                 ch.awayUntil = 0L
+                ch.lookedAt = 0L
             }
         }
     }
