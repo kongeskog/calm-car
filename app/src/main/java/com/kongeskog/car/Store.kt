@@ -11,8 +11,9 @@ import java.io.File
 import org.json.JSONObject
 
 /**
- * What survives between launches: the credentials and login, the last reading of the car, and the command
- * sessions. Anything secret is stored encrypted by [Vault] and kept decrypted only in memory.
+ * What survives between launches: the credentials and login, the vehicle registry, per-vehicle readings,
+ * positions, Bluetooth phone keys, approach settings, schedules, and command sessions. Anything secret is
+ * stored encrypted by [Vault] and kept decrypted only in memory.
  */
 object Store {
     private lateinit var prefs: SharedPreferences
@@ -30,9 +31,14 @@ object Store {
     private const val POSITION = "position"
     private const val BLUETOOTH_KEY = "bluetooth_key"
 
+    private const val SAVED_CARS = "saved_cars"
+    private const val BLUETOOTH_CARS = "bluetooth_cars"
+    private const val APPROACH_CARS = "approach_cars"
+    private const val PAIRED_VINS = "paired_vins"
+
     @Volatile private var ready = false
 
-    /** Safe to call from anywhere, more than once: the screen and the charge alarm can both start the app. */
+    /** Safe to call from anywhere, more than once: the screen, charge alarm, and phone key service can all start the app. */
     @Synchronized
     fun init(c: Context) {
         if (ready) return
@@ -49,11 +55,17 @@ object Store {
             }
             prefs.getString("sealed_$name", null)?.let { sealed -> Vault.open(sealed)?.let { secrets[name] = it } }
         }
+        // Load all per-VIN sealed positions into memory cache.
+        for ((k, v) in prefs.all) {
+            if (k.startsWith("sealed_${POSITION}_") && v is String) {
+                Vault.open(v)?.let { secrets[k.removePrefix("sealed_")] = it }
+            }
+        }
         edit.apply()
+
         clientId = prefs.getString("client_id", "").orEmpty()
         locationAllowed = prefs.getBoolean("location_allowed", false)
         chargeNotices = prefs.getBoolean("charge_notices", false)
-        bluetoothCar = prefs.getString("bluetooth_car", "").orEmpty()
         bluetoothAtLimit = prefs.getBoolean("bluetooth_at_limit", false)
         buzz = prefs.getBoolean("buzz", true)
         quickControls = QuickControl.parse(prefs.getString("quick_controls", null))
@@ -61,13 +73,94 @@ object Store {
         shareSummary = prefs.getBoolean("share_summary", false)
         showRange = prefs.getBoolean("unit_battery_range", false)
         unitChoices = Unit3(choice("unit_miles"), choice("unit_fahrenheit"), choice("unit_psi"))
-        approach = prefs.getBoolean("approach", false)
         approachMoved = prefs.getBoolean("approach_moved", false)
-        pairedState = prefs.getBoolean("paired", false)
+
+        migrateSingleCarPrefsIfNeeded()
+
+        vinState = prefs.getString("vin", "").orEmpty()
+        savedCars = SavedCar.parseList(prefs.getString(SAVED_CARS, null))
+        bluetoothCars = readVinSet(BLUETOOTH_CARS)
+        approachCars = readVinSet(APPROACH_CARS)
+        pairedVins = readVinSet(PAIRED_VINS)
+
+        // Ensure active VIN points at an existing vehicle when vehicles exist.
+        if (vinState.isBlank() && savedCars.isNotEmpty()) {
+            vinState = savedCars.first().vin
+            prefs.edit().putString("vin", vinState).apply()
+        }
+
         hasCommandKey = !secrets[COMMAND_KEY].isNullOrBlank()
-        ready = true
         hasSecret = !secrets[SECRET].isNullOrBlank()
+        ready = true
     }
+
+    /**
+     * One-time seamless migration from v1.5.2 single-car keys (`reading`, `sealed_position`, `paired`,
+     * `bluetooth_car`, `approach`, `watch_tries`) into per-VIN keys and `saved_cars`.
+     */
+    private fun migrateSingleCarPrefsIfNeeded() {
+        if (prefs.contains(SAVED_CARS)) return
+        val edit = prefs.edit()
+        val oldVin = prefs.getString("vin", "").orEmpty().trim().uppercase()
+        val oldBtCar = prefs.getString("bluetooth_car", "").orEmpty().trim().uppercase()
+        val oldApproach = prefs.getBoolean("approach", false)
+        val oldPaired = prefs.getBoolean("paired", false)
+        val oldReading = prefs.getString("reading", null)
+        val oldReadingAt = prefs.getLong("reading_at", 0L)
+        val oldPos = secrets[POSITION].orEmpty()
+        val oldTries = prefs.getInt("watch_tries", 0)
+
+        val cars = ArrayList<SavedCar>()
+        if (oldVin.isNotBlank()) {
+            val extractedName = runCatching {
+                oldReading?.let { JSONObject(it) }?.let { o ->
+                    if (o.optString("vin").equals(oldVin, ignoreCase = true)) {
+                        o.optJSONObject("vehicle_state")?.optString("vehicle_name")?.takeIf { it.isNotBlank() }
+                            ?: o.optString("display_name").takeIf { it.isNotBlank() }
+                    } else null
+                }
+            }.getOrNull().orEmpty()
+            val hasAccount = clientId.isNotBlank()
+            cars += SavedCar(
+                vin = oldVin,
+                fleetName = if (hasAccount) extractedName else "",
+                customName = if (!hasAccount) extractedName else "",
+                fromFleet = hasAccount,
+                manual = !hasAccount,
+            )
+            if (oldReading != null) {
+                val matches = runCatching { JSONObject(oldReading).optString("vin") == oldVin }.getOrDefault(true)
+                if (matches) {
+                    edit.putString(readingKey(oldVin), oldReading).putLong(readingAtKey(oldVin), oldReadingAt)
+                }
+            }
+            if (oldPos.isNotBlank()) edit.seal(positionKey(oldVin), oldPos)
+            if (oldPaired) edit.putStringSet(PAIRED_VINS, setOf(oldVin))
+            if (oldTries > 0) edit.putInt(watchTriesKey(oldVin), oldTries)
+        }
+
+        if (oldBtCar.isNotBlank()) {
+            if (cars.none { it.vin == oldBtCar }) {
+                cars += SavedCar(vin = oldBtCar, fromFleet = clientId.isNotBlank(), manual = clientId.isBlank())
+            }
+            edit.putStringSet(BLUETOOTH_CARS, setOf(oldBtCar))
+            if (oldApproach) edit.putStringSet(APPROACH_CARS, setOf(oldBtCar))
+        }
+
+        edit.putString(SAVED_CARS, SavedCar.serializeList(cars))
+            .remove("reading").remove("reading_at").remove("paired")
+            .remove("bluetooth_car").remove("approach").remove("watch_tries")
+            .seal(POSITION, "")
+            .commit()
+    }
+
+    private fun readVinSet(key: String): Set<String> =
+        prefs.getStringSet(key, emptySet())?.mapNotNull { it.trim().uppercase().takeIf(String::isNotBlank) }?.toSet().orEmpty()
+
+    private fun readingKey(vin: String) = "reading_$vin"
+    private fun readingAtKey(vin: String) = "reading_at_$vin"
+    private fun positionKey(vin: String) = "${POSITION}_$vin"
+    private fun watchTriesKey(vin: String) = "watch_tries_$vin"
 
     private fun secret(name: String) = secrets[name].orEmpty()
 
@@ -82,7 +175,17 @@ object Store {
         return this
     }
 
-    /** The Tesla developer app's client ID. Not a secret, and what decides whether the app is set up. */
+    private fun SharedPreferences.Editor.purgeVinData(vin: String): SharedPreferences.Editor {
+        remove(readingKey(vin))
+        remove(readingAtKey(vin))
+        seal(positionKey(vin), "")
+        remove(watchTriesKey(vin))
+        for (kind in Timed.entries) remove("schedule_${kind.name}_$vin")
+        prefs.all.keys.filter { it.startsWith("session_${vin}_") }.forEach { remove(it) }
+        return this
+    }
+
+    /** The Tesla developer app's client ID. Not a secret, and what decides whether a Tesla account is configured. */
     var clientId by mutableStateOf("")
         private set
 
@@ -94,7 +197,7 @@ object Store {
     /** The key that signs commands, as the base64 body of its PKCS#8 file; empty if none was set up. */
     val commandKey get() = secret(COMMAND_KEY)
 
-    /** A different client ID is a different account, so everything that came with the old one goes. The same ID only gets its secret replaced. */
+    /** A different client ID is a different account, so Fleet-only data from the old one goes while manual/BLE cars stay. */
     fun saveCredentials(id: String, secret: String) {
         if (id.trim() == clientId && clientId.isNotBlank()) {
             hasSecret = secret.isNotBlank()
@@ -103,9 +206,23 @@ object Store {
         }
         clientId = id.trim()
         hasSecret = secret.isNotBlank()
-        pairedState = false
-        prefs.edit().putString("client_id", clientId).seal(SECRET, secret.trim()).seal(REFRESH, "").seal(ACCESS, "").seal(POSITION, "")
-            .remove("access_expiry").remove("vin").remove("reading").remove("reading_at").remove("paired").commit()
+        val (kept, removed) = CarRegistry.afterSignOut(savedCars, bluetoothCars)
+        savedCars = kept
+        pairedVins = emptySet()
+        val nextVin = if (vinState in kept.map { it.vin }) vinState else kept.firstOrNull()?.vin.orEmpty()
+        vinState = nextVin
+        val edit = prefs.edit()
+            .putString("client_id", clientId)
+            .seal(SECRET, secret.trim())
+            .seal(REFRESH, "")
+            .seal(ACCESS, "")
+            .remove("access_expiry")
+            .putString(SAVED_CARS, SavedCar.serializeList(kept))
+            .putStringSet(PAIRED_VINS, emptySet())
+            .putString("vin", nextVin)
+        removed.forEach { edit.purgeVinData(it) }
+        edit.commit()
+        SummaryProvider.changed()
     }
 
     val refreshToken get() = secret(REFRESH)
@@ -121,11 +238,31 @@ object Store {
         edit.commit()
     }
 
-    /** A new owner sign-in, or with an empty [refresh] the end of one. Everything that came with the old one goes. */
+    /**
+     * A new owner sign-in, or with an empty [refresh] the end of one. Fleet-only vehicles from the old login
+     * go, while manually added and Bluetooth-paired vehicles stay intact.
+     */
     fun signIn(refresh: String) {
-        pairedState = false
-        prefs.edit().seal(REFRESH, refresh).seal(ACCESS, "").seal(POSITION, "")
-            .remove("access_expiry").remove("vin").remove("paired").remove("reading").remove("reading_at").commit()
+        val (kept, removed) = CarRegistry.afterSignOut(savedCars, bluetoothCars)
+        savedCars = kept
+        pairedVins = emptySet()
+        // On fresh sign-in, clear active VIN only if it was removed (or if none is set); Fleet sync will pick up the account's cars.
+        val nextVin = if (refresh.isNotBlank()) {
+            if (vinState in kept.map { it.vin }) vinState else ""
+        } else {
+            if (vinState in kept.map { it.vin }) vinState else kept.firstOrNull()?.vin.orEmpty()
+        }
+        vinState = nextVin
+        val edit = prefs.edit()
+            .seal(REFRESH, refresh)
+            .seal(ACCESS, "")
+            .remove("access_expiry")
+            .putString(SAVED_CARS, SavedCar.serializeList(kept))
+            .putStringSet(PAIRED_VINS, emptySet())
+            .putString("vin", nextVin)
+        removed.forEach { edit.purgeVinData(it) }
+        edit.commit()
+        SummaryProvider.changed()
     }
 
     /** Whether the sign-in lets the app see where the car is. */
@@ -137,33 +274,171 @@ object Store {
         prefs.edit().putBoolean("location_allowed", locationAllowed).apply()
     }
 
-    /** The last place the car reported, kept apart from the reading because Tesla's saved copy has none. */
-    fun position(): Position? = try {
-        secret(POSITION).takeIf { it.isNotBlank() }?.let { JSONObject(it) }?.let { Position(it.getDouble("lat"), it.getDouble("lon"), it.getLong("at"), it.optString("name").takeIf { n -> n.isNotBlank() }) }
-    } catch (e: Exception) {
-        null
+    /** All vehicles known to the app (from the Tesla account, manually added by VIN, or both). */
+    var savedCars by mutableStateOf<List<SavedCar>>(emptyList())
+        private set
+
+    fun savedCar(vin: String = this.vin): SavedCar? = savedCars.firstOrNull { it.vin == vin }
+
+    val hasFleetCars get() = savedCars.any { it.fromFleet }
+
+    /** True when [vin] is reachable via the signed-in Tesla Fleet API account. */
+    fun isFleetCar(vin: String = this.vin): Boolean {
+        if (clientId.isBlank() || vin.isBlank()) return false
+        val car = savedCar(vin)
+        return car?.fromFleet ?: savedCars.isEmpty()
     }
 
-    fun savePosition(p: Position) {
-        prefs.edit().seal(POSITION, JSONObject().put("lat", p.latitude).put("lon", p.longitude).put("at", p.at).put("name", p.name.orEmpty()).toString()).apply()
+    /** Active vehicle's VIN (reactive in Compose). */
+    private var vinState by mutableStateOf("")
+
+    var vin: String
+        get() = vinState
+        set(v) {
+            val clean = v.trim().uppercase()
+            if (vinState == clean) return
+            vinState = clean
+            prefs.edit().putString("vin", clean).apply()
+        }
+
+    val carCount: Int get() = savedCars.size
+
+    /** Merges the Tesla account's vehicle list into [savedCars], preserving local names, models, and BLE keys. */
+    fun syncFleetCars(fleetCars: List<CarRef>) {
+        val (merged, removed) = CarRegistry.mergeFleet(savedCars, fleetCars, bluetoothCars)
+        savedCars = merged
+        val nextVin = when {
+            vinState.isNotBlank() && merged.any { it.vin == vinState } -> vinState
+            merged.isNotEmpty() -> merged.first().vin
+            else -> ""
+        }
+        vinState = nextVin
+        val edit = prefs.edit()
+            .putString(SAVED_CARS, SavedCar.serializeList(merged))
+            .putString("vin", nextVin)
+        removed.forEach { edit.purgeVinData(it) }
+        edit.commit()
+        SummaryProvider.changed()
     }
 
-    /** This phone's own key for talking to the car over Bluetooth, made here and never leaving the phone. */
+    /** Adds or updates a manually entered vehicle (VIN + optional nickname + optional model override). */
+    fun upsertManualCar(vin: String, customName: String = "", modelOverride: CarModel? = null): SavedCar {
+        val cleanVin = vin.trim().uppercase()
+        val updated = CarRegistry.upsertManual(savedCars, cleanVin, customName, modelOverride)
+        savedCars = updated
+        prefs.edit().putString(SAVED_CARS, SavedCar.serializeList(updated)).commit()
+        return updated.first { it.vin == cleanVin }
+    }
+
+    /** Updates nickname and model override for an existing vehicle. */
+    fun updateCar(vin: String, customName: String, modelOverride: CarModel?) {
+        val updated = CarRegistry.updateCar(savedCars, vin, customName, modelOverride)
+        savedCars = updated
+        prefs.edit().putString(SAVED_CARS, SavedCar.serializeList(updated)).commit()
+    }
+
+    /** Records Tesla's latest `in_service` flag for [vin] so the Cars switcher stays current without a full sync. */
+    fun setInService(vin: String, inService: Boolean) {
+        if (vin.isBlank()) return
+        val existing = savedCar(vin) ?: return
+        if (existing.inService == inService) return
+        val updated = savedCars.map { if (it.vin == vin) it.copy(inService = inService) else it }
+        savedCars = updated
+        prefs.edit().putString(SAVED_CARS, SavedCar.serializeList(updated)).apply()
+    }
+
+    /** Removes a non-Fleet vehicle and purges all of its stored state. Returns true if removed. */
+    fun removeCar(vin: String): Boolean {
+        val (remaining, removed) = CarRegistry.removeManual(savedCars, vin)
+        if (!removed) return false
+        savedCars = remaining
+        bluetoothCars = bluetoothCars - vin
+        approachCars = approachCars - vin
+        pairedVins = pairedVins - vin
+        val nextVin = if (vinState == vin) remaining.firstOrNull()?.vin.orEmpty() else vinState
+        vinState = nextVin
+        prefs.edit()
+            .putString(SAVED_CARS, SavedCar.serializeList(remaining))
+            .putStringSet(BLUETOOTH_CARS, bluetoothCars.toSet())
+            .putStringSet(APPROACH_CARS, approachCars.toSet())
+            .putStringSet(PAIRED_VINS, pairedVins.toSet())
+            .putString("vin", nextVin)
+            .purgeVinData(vin)
+            .commit()
+        SummaryProvider.changed()
+        return true
+    }
+
+    /** Switches the active vehicle without erasing cached readings, positions, or alarms for other vehicles. */
+    fun chooseCar(vin: String) {
+        val clean = vin.trim().uppercase()
+        vinState = clean
+        prefs.edit().putString("vin", clean).commit()
+        SummaryProvider.changed()
+    }
+
+    /** The last place [vin] reported, kept apart from the reading because Tesla's saved copy has none. */
+    fun position(vin: String = this.vin): Position? {
+        if (vin.isBlank()) return null
+        val key = positionKey(vin)
+        val raw = secrets[key] ?: prefs.getString("sealed_$key", null)?.let { Vault.open(it) }?.also { secrets[key] = it }
+        return try {
+            raw?.takeIf { it.isNotBlank() }?.let { JSONObject(it) }?.let {
+                Position(it.getDouble("lat"), it.getDouble("lon"), it.getLong("at"), it.optString("name").takeIf { n -> n.isNotBlank() })
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    fun savePosition(vin: String, p: Position) {
+        if (vin.isBlank()) return
+        val json = JSONObject().put("lat", p.latitude).put("lon", p.longitude).put("at", p.at).put("name", p.name.orEmpty()).toString()
+        prefs.edit().seal(positionKey(vin), json).apply()
+    }
+
+    /** This phone's own key for talking to Teslas over Bluetooth, made here and never leaving the phone. */
     val bluetoothKey get() = secret(BLUETOOTH_KEY)
 
     fun saveBluetoothKey(key: String) {
         prefs.edit().seal(BLUETOOTH_KEY, key).commit()
     }
 
-    /** The VIN of the car that has been seen to accept the Bluetooth key; empty if none. */
-    private var bluetoothCar by mutableStateOf("")
+    /** VINs of vehicles that have been seen to accept this phone's Bluetooth key. */
+    var bluetoothCars by mutableStateOf<Set<String>>(emptySet())
+        private set
 
-    /** Whether the car now being shown has this phone's Bluetooth key. Another car on the account does not. */
-    val bluetoothAdded get() = bluetoothCar.isNotBlank() && bluetoothCar == vin
+    fun bluetoothAdded(vin: String = this.vin) = vin.isNotBlank() && vin in bluetoothCars
 
-    fun saveBluetoothAdded(added: Boolean) {
-        bluetoothCar = if (added) vin else ""
-        prefs.edit().putString("bluetooth_car", bluetoothCar).apply()
+    /** Convenience for the currently active vehicle. */
+    val bluetoothAdded get() = bluetoothAdded(vinState)
+
+    fun setBluetoothAdded(vin: String, added: Boolean) {
+        if (vin.isBlank()) return
+        val nextBt = if (added) bluetoothCars + vin else bluetoothCars - vin
+        val nextApproach = if (added) approachCars else approachCars - vin
+        bluetoothCars = nextBt
+        approachCars = nextApproach
+        prefs.edit()
+            .putStringSet(BLUETOOTH_CARS, nextBt.toSet())
+            .putStringSet(APPROACH_CARS, nextApproach.toSet())
+            .commit()
+    }
+
+    /** VINs with "Unlock on approach" enabled. */
+    var approachCars by mutableStateOf<Set<String>>(emptySet())
+        private set
+
+    fun approachEnabled(vin: String = this.vin) = vin.isNotBlank() && vin in approachCars
+
+    /** Vehicles that have both a paired phone key and Unlock on approach enabled. */
+    val approachVins: Set<String> get() = approachCars.intersect(bluetoothCars)
+
+    fun setApproach(vin: String, on: Boolean) {
+        if (vin.isBlank()) return
+        val next = if (on) approachCars + vin else approachCars - vin
+        approachCars = next
+        prefs.edit().putStringSet(APPROACH_CARS, next.toSet()).commit()
     }
 
     /** Whether the line at the foot of each page shows progress and the age of the reading, for finding faults. Problems show regardless. */
@@ -173,15 +448,6 @@ object Store {
     fun saveStatusBar(on: Boolean) {
         statusBar = on
         prefs.edit().putBoolean("status_bar", on).apply()
-    }
-
-    /** Whether the app stays connected to the car when near, so that a pulled handle unlocks it. */
-    var approach by mutableStateOf(false)
-        private set
-
-    fun saveApproach(on: Boolean) {
-        approach = on
-        prefs.edit().putBoolean("approach", on).apply()
     }
 
     /** Whether a locked car is refused when this phone has not been carried for a while, against a relayed signal. */
@@ -206,8 +472,8 @@ object Store {
         prefs.edit().putBoolean("unit_miles", miles).putBoolean("unit_fahrenheit", fahrenheit).putBoolean("unit_psi", psi).apply()
     }
 
-    /** The schedule of [kind] as last set from this phone, for the car now shown. The car's own list is not read. */
-    fun schedule(kind: Timed): Schedule? = try {
+    /** The schedule of [kind] as last set from this phone, for [vin]. The car's own list is not read. */
+    fun schedule(kind: Timed, vin: String = this.vin): Schedule? = try {
         prefs.getString("schedule_${kind.name}_$vin", null)?.let { JSONObject(it) }?.let {
             Schedule(it.getLong("id"), it.getInt("minutes"), it.getInt("days"), it.getBoolean("enabled"))
         }
@@ -215,7 +481,8 @@ object Store {
         null
     }
 
-    fun saveSchedule(kind: Timed, s: Schedule) {
+    fun saveSchedule(kind: Timed, s: Schedule, vin: String = this.vin) {
+        if (vin.isBlank()) return
         val o = JSONObject().put("id", s.id).put("minutes", s.minutes).put("days", s.days).put("enabled", s.enabled)
         prefs.edit().putString("schedule_${kind.name}_$vin", o.toString()).apply()
     }
@@ -258,7 +525,7 @@ object Store {
         prefs.edit().putString("quick_controls", QuickControl.serialize(clean)).apply()
     }
 
-    /** Whether to say when the car has finished charging. Off unless asked for. */
+    /** Whether to say when a charging Fleet car has finished charging. Off unless asked for. */
     var chargeNotices by mutableStateOf(false)
         private set
 
@@ -267,10 +534,13 @@ object Store {
         prefs.edit().putBoolean("charge_notices", on).apply()
     }
 
-    /** How many times the charge watch has looked without anything to say. */
-    var watchTries: Int
-        get() = prefs.getInt("watch_tries", 0)
-        set(v) = prefs.edit().putInt("watch_tries", v).apply()
+    /** How many times the charge watch has looked at [vin] without anything to say. */
+    fun watchTries(vin: String): Int = prefs.getInt(watchTriesKey(vin), 0)
+
+    fun setWatchTries(vin: String, tries: Int) {
+        if (vin.isBlank()) return
+        prefs.edit().putInt(watchTriesKey(vin), tries).apply()
+    }
 
     val usageMonth get() = prefs.getString("usage_month", "").orEmpty()
 
@@ -286,15 +556,6 @@ object Store {
         edit.putString("usage_month", month).putInt("usage_$kind", count).apply()
     }
 
-    var vin: String
-        get() = prefs.getString("vin", "").orEmpty()
-        set(v) = prefs.edit().putString("vin", v).apply()
-
-    /** How many cars the account had when last asked, so the choice is only offered when there is one to make. */
-    var carCount: Int
-        get() = prefs.getInt("car_count", 1)
-        set(v) = prefs.edit().putInt("car_count", v).apply()
-
     /** Whether to leave Tesla's servers alone once the month's credit is nearly used, and reach the car by Bluetooth only. */
     var bluetoothAtLimit by mutableStateOf(false)
         private set
@@ -304,20 +565,18 @@ object Store {
         prefs.edit().putBoolean("bluetooth_at_limit", on).apply()
     }
 
-    /** Switches to another car: one on the account, or one whose VIN was typed. What was known about the old one goes. */
-    fun chooseCar(vin: String) {
-        pairedState = false
-        prefs.edit().putString("vin", vin).seal(POSITION, "").remove("reading").remove("reading_at").remove("paired").commit()
-    }
+    /** VINs for which Tesla has confirmed this app's Fleet command key is paired. */
+    var pairedVins by mutableStateOf<Set<String>>(emptySet())
+        private set
 
-    /** Whether Tesla has said this app's key is on the car, so it is asked once and not before every command. */
-    var paired: Boolean
-        get() = pairedState
-        set(v) {
-            pairedState = v
-            prefs.edit().putBoolean("paired", v).apply()
-        }
-    private var pairedState by mutableStateOf(false)
+    fun paired(vin: String = this.vin) = vin.isNotBlank() && vin in pairedVins
+
+    fun setPaired(vin: String, yes: Boolean) {
+        if (vin.isBlank()) return
+        val next = if (yes) pairedVins + vin else pairedVins - vin
+        pairedVins = next
+        prefs.edit().putStringSet(PAIRED_VINS, next.toSet()).apply()
+    }
 
     /** Whether there is a command key on this phone; the key itself is never shown. */
     var hasCommandKey by mutableStateOf(false)
@@ -355,18 +614,27 @@ object Store {
         return taken
     }
 
-    /** The last `vehicle_data` reading and when it was fetched, in epoch seconds. */
-    fun reading(): Pair<JSONObject, Long>? = try {
-        prefs.getString("reading", null)?.let { JSONObject(it) to prefs.getLong("reading_at", 0) }
-    } catch (e: Exception) {
-        null
+    /** The last `vehicle_data` reading for [vin] and when it was fetched, in epoch seconds. */
+    fun reading(vin: String = this.vin): Pair<JSONObject, Long>? {
+        if (vin.isBlank()) return null
+        return try {
+            prefs.getString(readingKey(vin), null)?.let { JSONObject(it) to prefs.getLong(readingAtKey(vin), 0) }
+        } catch (e: Exception) {
+            null
+        }
     }
 
+    /** Cached battery percentage for [vin] (used for quick subtitles in the Cars switcher). */
+    fun cachedBattery(vin: String): Int? = reading(vin)?.first?.optJSONObject("charge_state")
+        ?.let { if (it.isNull("battery_level")) null else it.optInt("battery_level") }
+
     /** Saved without the car's position, which is kept encrypted on its own. */
-    fun saveReading(o: JSONObject, at: Long) {
-        o.remove("drive_state")
-        prefs.edit().putString("reading", o.toString()).putLong("reading_at", at).apply()
-        SummaryProvider.changed()
+    fun saveReading(vin: String, o: JSONObject, at: Long) {
+        if (vin.isBlank()) return
+        val copy = JSONObject(o.toString())
+        copy.remove("drive_state")
+        prefs.edit().putString(readingKey(vin), copy.toString()).putLong(readingAtKey(vin), at).apply()
+        if (vin == vinState) SummaryProvider.changed()
     }
 
     private fun b64(b: ByteArray) = Base64.encodeToString(b, Base64.NO_WRAP)

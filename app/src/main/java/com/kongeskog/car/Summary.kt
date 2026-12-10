@@ -28,7 +28,7 @@ class SummaryProvider : ContentProvider() {
         val context = context ?: return rows
         Store.init(context)
         if (!Store.shareSummary || callingPackage != KALMER_PACKAGE) return rows
-        val (reading, at) = Store.reading() ?: return rows
+        val (reading, at) = Store.reading(Store.vin) ?: return rows
         val car = parseState(reading)
         if (car.battery != null) rows.addRow(arrayOf<Any?>(car.battery, car.locked?.let { if (it) 1 else 0 }, at))
         rows.setNotificationUri(context.contentResolver, URI)

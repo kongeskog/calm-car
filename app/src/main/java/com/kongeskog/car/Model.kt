@@ -34,6 +34,25 @@ enum class Seat(val field: String, val rear: Boolean) {
 /** Where the car was, and when it knew that, in epoch seconds. */
 data class Position(val latitude: Double, val longitude: Double, val at: Long, /** What the place is called, when something says. */ val name: String? = null)
 
+/** Current service visit details from `service_data`, when Tesla reports any. */
+data class ServiceInfo(
+    val status: String? = null,
+    /** Estimated completion time in epoch seconds, when Tesla provides an ISO-8601 `service_etc`. */
+    val etcEpochSeconds: Long? = null,
+    val visitNumber: String? = null,
+)
+
+/** One recent alert from Tesla's `recent_alerts` endpoint. */
+data class VehicleAlert(
+    val code: String,
+    val title: String,
+    val detail: String?,
+    /** Epoch seconds when the alert occurred, or null if Tesla gave no parseable time. */
+    val at: Long?,
+    /** True when Tesla tagged the alert for customer service action (`service-fix`). */
+    val needsService: Boolean,
+)
+
 /**
  * What the screens show. Distances are in miles, temperatures in Celsius and pressures in bar, as Tesla
  * reports them; [miles], [fahrenheit] and [psi] are the units chosen in the car, used only for display.
@@ -109,9 +128,17 @@ data class CarState(
     val miles: Boolean = true,
     val fahrenheit: Boolean = true,
     val psi: Boolean = true,
+    val model: CarModel = CarModel.MODEL_3,
+    /** True when Tesla reports the car is checked into service (`in_service` on the vehicle record). */
+    val inService: Boolean = false,
+    /** True when in-car diagnostic Service Mode (or Service Mode+) is active. */
+    val serviceMode: Boolean = false,
+    /** Optional service details from `service_data` while [inService] is true. */
+    val serviceInfo: ServiceInfo? = null,
 ) {
     val pluggedIn get() = charging != Charging.DISCONNECTED && charging != Charging.UNKNOWN
     val isCharging get() = charging == Charging.CHARGING || charging == Charging.STARTING
+    val servicing get() = inService || serviceMode
 }
 
 /**
@@ -228,7 +255,102 @@ fun parseState(o: JSONObject): CarState {
         miles = gui.text("gui_distance_units")?.startsWith("km") != true,
         fahrenheit = gui.text("gui_temperature_units") != "C",
         psi = gui.text("gui_tirepressure_units")?.lowercase() != "bar",
+        model = CarModel.detect(o.text("vin").orEmpty(), config),
+        inService = o.flag("in_service") == true,
+        serviceMode = vehicle.flag("service_mode") == true || vehicle.flag("service_mode_plus") == true,
+        serviceInfo = o.optJSONObject("service_data")?.let(::parseServiceInfo),
     )
+}
+
+/** Parses Tesla's `service_data` `response` object, or null when Tesla reports no active details. */
+fun parseServiceInfo(o: JSONObject): ServiceInfo? {
+    fun JSONObject.text(k: String) = if (isNull(k)) null else optString(k).trim().takeIf { it.isNotEmpty() }
+    val status = o.text("service_status")
+    val etc = o.text("service_etc")?.let(::parseTimestampSeconds)
+    val visit = o.text("service_visit_number")
+    if (status == null && etc == null && visit == null) return null
+    return ServiceInfo(status = status, etcEpochSeconds = etc, visitNumber = visit)
+}
+
+/** Parses an ISO-8601 or RFC-1123 timestamp into epoch seconds, or null if blank/unparseable. */
+fun parseTimestampSeconds(raw: String?): Long? {
+    val text = raw?.trim().orEmpty()
+    if (text.isEmpty()) return null
+    return runCatching { java.time.OffsetDateTime.parse(text).toEpochSecond() }.getOrNull()
+        ?: runCatching { java.time.Instant.parse(text).epochSecond }.getOrNull()
+        ?: runCatching {
+            java.time.ZonedDateTime.parse(text, java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME).toEpochSecond()
+        }.getOrNull()
+}
+
+/** Turns a raw Tesla `service_status` code (e.g. `"in_service"`, `"waiting_for_parts"`) into a clean label. */
+fun formatServiceStatus(raw: String): String {
+    val clean = raw.trim().replace('_', ' ').replace('-', ' ').replace(Regex("\\s+"), " ").lowercase()
+    return clean.replaceFirstChar { it.uppercase() }
+}
+
+/** Formats an estimated completion time compactly in [zone], honoring [clock24]. */
+fun formatServiceEtc(
+    epochSeconds: Long,
+    clock24: Boolean,
+    nowEpochSeconds: Long = nowSeconds(),
+    zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+): String {
+    val target = java.time.Instant.ofEpochSecond(epochSeconds).atZone(zone)
+    val today = java.time.Instant.ofEpochSecond(nowEpochSeconds).atZone(zone).toLocalDate()
+    val date = target.toLocalDate()
+    val time = java.time.format.DateTimeFormatter.ofPattern(if (clock24) "H:mm" else "h:mm a", java.util.Locale.US).format(target)
+    val days = java.time.temporal.ChronoUnit.DAYS.between(today, date)
+    return when {
+        days == 0L -> "today $time"
+        days == 1L -> "tomorrow $time"
+        days in 2L..6L -> "${java.time.format.DateTimeFormatter.ofPattern("EEE", java.util.Locale.US).format(target)} $time"
+        else -> "${java.time.format.DateTimeFormatter.ofPattern("MMM d", java.util.Locale.US).format(target)}, $time"
+    }
+}
+
+/** Short canonical Tesla alert ID such as `"BMS_a079"` from `"BMS_a079_Max_Charge_Level_Exceeded"`. */
+fun shortAlertCode(code: String): String {
+    val parts = code.trim().split('_').filter { it.isNotEmpty() }
+    return if (parts.size >= 2) "${parts[0]}_${parts[1]}" else code.trim()
+}
+
+/**
+ * Splits Tesla's `user_text` into `(title, detail)`. Tesla separates the headline and guidance with `/`,
+ * while the headline itself may contain `"I/O"` — so we split on the last `/` only when the tail reads
+ * like a phrase rather than an abbreviation.
+ */
+fun splitAlertText(raw: String): Pair<String, String?> {
+    val clean = raw.trim()
+    val slash = clean.lastIndexOf('/')
+    if (slash > 0 && slash < clean.lastIndex) {
+        val head = clean.substring(0, slash).trim()
+        val tail = clean.substring(slash + 1).trim()
+        if (head.isNotEmpty() && tail.isNotEmpty() && (' ' in tail || tail.length >= 10)) {
+            return head to tail
+        }
+    }
+    return clean to null
+}
+
+/** Parses Tesla's `recent_alerts` `response` object into displayable alerts, newest first. */
+fun parseAlerts(response: JSONObject?): List<VehicleAlert> {
+    val arr = response?.optJSONArray("recent_alerts") ?: return emptyList()
+    return buildList {
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val code = if (o.isNull("name")) "" else o.optString("name").trim()
+            val text = if (o.isNull("user_text")) "" else o.optString("user_text").trim()
+            if (code.isEmpty() && text.isEmpty()) continue
+            val (title, detail) = if (text.isNotEmpty()) splitAlertText(text) else (shortAlertCode(code) to null)
+            val audiences = o.optJSONArray("audiences")
+            val needsService = audiences != null && (0 until audiences.length()).any {
+                audiences.optString(it).equals("service-fix", ignoreCase = true)
+            }
+            val at = if (o.isNull("time")) null else parseTimestampSeconds(o.optString("time"))
+            add(VehicleAlert(code = code, title = title, detail = detail, at = at, needsService = needsService))
+        }
+    }
 }
 
 /**
@@ -357,7 +479,12 @@ class Asleep : Exception("The car is asleep")
 open class CarError(message: String) : Exception(message)
 
 /** One of the cars on the account, for choosing between them. */
-data class CarRef(val vin: String, val name: String)
+data class CarRef(
+    val vin: String,
+    val name: String,
+    val inService: Boolean = false,
+    val loaner: Boolean = false,
+)
 
 /** The seam between the app and Tesla: swap the implementation to change how the car is reached. */
 interface CarLink {
@@ -372,4 +499,7 @@ interface CarLink {
 
     /** Throws [Asleep] if the car has to be woken first. */
     suspend fun send(vin: String, command: Command)
+
+    /** Recent diagnostic alerts reported by the car. Empty where unsupported (e.g. Bluetooth). */
+    suspend fun alerts(vin: String): List<VehicleAlert> = emptyList()
 }
