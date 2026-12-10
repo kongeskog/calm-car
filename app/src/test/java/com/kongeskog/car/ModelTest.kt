@@ -174,11 +174,112 @@ class ModelTest {
             assertEquals("after $command", parseState(demo.state("").data), shown)
         }
     }
+
+    @Test fun parsesInServiceServiceModeAndServiceData() {
+        val o = JSONObject(Demo.SAMPLE)
+            .put("in_service", true)
+            .put(
+                "service_data",
+                JSONObject()
+                    .put("service_status", "waiting_for_parts")
+                    .put("service_etc", "2026-12-11T22:15:00Z")
+                    .put("service_visit_number", "SV013279DF"),
+            )
+        o.getJSONObject("vehicle_state").put("service_mode", true)
+        val car = parseState(o)
+        assertTrue(car.inService)
+        assertTrue(car.serviceMode)
+        assertTrue(car.servicing)
+        assertEquals("waiting_for_parts", car.serviceInfo?.status)
+        assertEquals("SV013279DF", car.serviceInfo?.visitNumber)
+        assertEquals("Waiting for parts", car.serviceDetailStatus())
+        val etc = car.serviceInfo?.etcEpochSeconds!!
+        val utc = java.time.ZoneOffset.UTC
+        val now = java.time.Instant.parse("2026-12-09T21:00:00Z").epochSecond
+        assertEquals("Fri 10:15 PM", formatServiceEtc(etc, clock24 = false, nowEpochSeconds = now, zone = utc))
+        assertEquals("Fri 22:15", formatServiceEtc(etc, clock24 = true, nowEpochSeconds = now, zone = utc))
+        assertEquals("In service · Fri 10:15 PM", car.serviceSummary(nowEpochSeconds = now, zone = utc))
+
+        // Real Tesla response when in_service is true but the advisor hasn't set stage/ETC yet.
+        assertNull(
+            parseServiceInfo(
+                JSONObject("""{"service_etc":null,"service_status":null,"service_visit_number":null,"status_id":null}"""),
+            ),
+        )
+        assertNull(parseServiceInfo(JSONObject("{}")))
+
+        // Service mode without in_service still reports service mode.
+        val modeOnly = car.copy(inService = false, serviceInfo = null)
+        assertTrue(modeOnly.servicing)
+        assertEquals("Service mode", modeOnly.serviceSummary(nowEpochSeconds = now, zone = utc))
+        assertEquals("Service mode", modeOnly.serviceDetailStatus())
+
+        // Today / tomorrow / distant date ETC formatting.
+        val todayEtc = java.time.Instant.parse("2026-12-09T23:30:00Z").epochSecond
+        val tomorrowEtc = java.time.Instant.parse("2026-12-10T16:00:00Z").epochSecond
+        val farEtc = java.time.Instant.parse("2026-12-20T16:00:00Z").epochSecond
+        assertEquals("today 11:30 PM", formatServiceEtc(todayEtc, clock24 = false, nowEpochSeconds = now, zone = utc))
+        assertEquals("tomorrow 4:00 PM", formatServiceEtc(tomorrowEtc, clock24 = false, nowEpochSeconds = now, zone = utc))
+        assertEquals("Dec 20, 4:00 PM", formatServiceEtc(farEtc, clock24 = false, nowEpochSeconds = now, zone = utc))
+    }
+
+    @Test fun parsesRealTeslaAlertsAndSplitsSlashGuidanceSafely() {
+        val body = JSONObject(
+            """{
+              "recent_alerts": [
+                {
+                  "audiences": ["customer", "service-fix"],
+                  "name": "BMS_a079_Max_Charge_Level_Exceeded",
+                  "time": "Wed, 09 Dec 2026 20:17:17 +0000",
+                  "user_text": "Unable to charge - Maximum charge level reached/Reduced maximum charge level - Schedule service"
+                },
+                {
+                  "audiences": ["customer", "service"],
+                  "name": "UI_a112_badUSBDevice",
+                  "time": "Thu, 19 Nov 2026 17:41:49 +0000",
+                  "user_text": "USB device malfunction - I/O Error/Try removing and re-inserting USB device"
+                },
+                {
+                  "audiences": ["customer", "service"],
+                  "name": "APP_w050_aeb_event",
+                  "time": "Thu, 03 Dec 2026 02:49:46 +0000",
+                  "user_text": "Automatic Emergency Braking in progress"
+                }
+              ]
+            }""",
+        )
+        val alerts = parseAlerts(body)
+        assertEquals(3, alerts.size)
+
+        assertTrue(alerts[0].needsService)
+        assertEquals("BMS_a079", shortAlertCode(alerts[0].code))
+        assertEquals("Unable to charge - Maximum charge level reached", alerts[0].title)
+        assertEquals("Reduced maximum charge level - Schedule service", alerts[0].detail)
+        assertEquals(java.time.Instant.parse("2026-12-09T20:17:17Z").epochSecond, alerts[0].at)
+
+        // Preserves "I/O" in the headline and splits on the guidance slash.
+        assertEquals(false, alerts[1].needsService)
+        assertEquals("UI_a112", shortAlertCode(alerts[1].code))
+        assertEquals("USB device malfunction - I/O Error", alerts[1].title)
+        assertEquals("Try removing and re-inserting USB device", alerts[1].detail)
+
+        assertEquals("Automatic Emergency Braking in progress", alerts[2].title)
+        assertNull(alerts[2].detail)
+
+        val utc = java.time.ZoneOffset.UTC
+        val now = java.time.Instant.parse("2026-12-09T22:17:17Z").epochSecond
+        val car = sample
+        assertEquals("2h ago", car.alertTime(alerts[0].at!!, nowEpochSeconds = now, zone = utc))
+        assertEquals("Nov 19, 5:41 PM", car.alertTime(alerts[1].at!!, nowEpochSeconds = now, zone = utc))
+        assertEquals("Nov 19, 17:41", car.copy(clock24 = true).alertTime(alerts[1].at!!, nowEpochSeconds = now, zone = utc))
+    }
 }
 
 class UsageTest {
     @Test fun onlyTeslasBilledRequestsCount() {
         assertEquals(Usage.Kind.READ, Usage.kind("/api/1/vehicles/X/vehicle_data?endpoints=charge_state"))
+        assertEquals(Usage.Kind.READ, Usage.kind("/api/1/vehicles/X/service_data"))
+        assertEquals(Usage.Kind.READ, Usage.kind("/api/1/vehicles/X/recent_alerts"))
         assertEquals(Usage.Kind.COMMAND, Usage.kind("/api/1/vehicles/X/signed_command"))
         assertEquals(Usage.Kind.WAKE, Usage.kind("/api/1/vehicles/X/wake_up"))
         // Free: the list, the online check, the saved copy, and the pairing check.
@@ -446,5 +547,7 @@ class QuickControlsTest {
         assertEquals("Trunk is closing", QuickControl.TRUNK.blocked(lockedUnplugged.copy(trunkOpen = true, trunkMotion = TrunkMotion.CLOSING)))
         assertTrue(QuickControl.TRUNK.active(lockedUnplugged.copy(trunkOpen = false, trunkMotion = TrunkMotion.OPENING)))
         assertEquals("Frunk is already open", QuickControl.FRUNK.blocked(lockedUnplugged.copy(frunkOpen = true)))
+        assertEquals("Car is in service", QuickControl.LOCK.blocked(lockedUnplugged.copy(inService = true)))
+        assertEquals("Car is in service mode", QuickControl.LOCK.blocked(lockedUnplugged.copy(serviceMode = true)))
     }
 }

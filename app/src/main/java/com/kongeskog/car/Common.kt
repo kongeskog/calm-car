@@ -149,6 +149,52 @@ fun CarState.chargingText(): String = when (charging) {
     Charging.UNKNOWN -> "–"
 }
 
+/** One-line service status for the Home summary, or null when the car is not in service. */
+fun CarState.serviceSummary(
+    nowEpochSeconds: Long = nowSeconds(),
+    zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+): String? = when {
+    inService -> {
+        val etc = serviceInfo?.etcEpochSeconds?.let { formatServiceEtc(it, clock24, nowEpochSeconds, zone) }
+        val stage = serviceInfo?.status?.let(::formatServiceStatus)?.takeIf { !it.equals("In service", ignoreCase = true) }
+        when {
+            etc != null -> "In service · $etc"
+            stage != null -> stage
+            else -> "In service"
+        }
+    }
+    serviceMode -> "Service mode"
+    else -> null
+}
+
+/** Label for the Service row on the Car details page. */
+fun CarState.serviceDetailStatus(): String = when {
+    inService -> serviceInfo?.status?.let(::formatServiceStatus) ?: "In service"
+    serviceMode -> "Service mode"
+    else -> "–"
+}
+
+/** Compact timestamp for an alert row: relative under 24 hours, date + time older. */
+fun CarState.alertTime(
+    epochSeconds: Long,
+    nowEpochSeconds: Long = nowSeconds(),
+    zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+): String {
+    val age = (nowEpochSeconds - epochSeconds).coerceAtLeast(0)
+    if (age < 24 * 3600) {
+        val m = age / 60
+        return when {
+            m < 1 -> "just now"
+            m < 60 -> "${m}m ago"
+            else -> "${m / 60}h ago"
+        }
+    }
+    val target = java.time.Instant.ofEpochSecond(epochSeconds).atZone(zone)
+    val date = java.time.format.DateTimeFormatter.ofPattern("MMM d", java.util.Locale.US).format(target)
+    val time = java.time.format.DateTimeFormatter.ofPattern(if (clock24) "H:mm" else "h:mm a", java.util.Locale.US).format(target)
+    return "$date, $time"
+}
+
 /** What deserves a glance on the home screen, most pressing first. */
 fun CarState.notices(): List<String> = buildList {
     if (battery != null && battery <= 20 && !isCharging) add("Low battery")

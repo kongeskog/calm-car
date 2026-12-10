@@ -244,7 +244,11 @@ fun tidyVin(typed: String): String? {
 
 /** The car reached over Bluetooth alone: no account, no internet, and only from nearby. */
 class Nearby(private val context: android.content.Context) : CarLink {
-    override suspend fun cars() = listOf(CarRef(Store.vin, "Car"))
+    override suspend fun cars(): List<CarRef> {
+        val saved = Store.savedCars
+        if (saved.isNotEmpty()) return saved.map { CarRef(it.vin, it.displayName) }
+        return Store.vin.takeIf { it.isNotBlank() }?.let { listOf(CarRef(it, "Car")) } ?: emptyList()
+    }
 
     override suspend fun state(vin: String) = state(vin, whole = true)
 
@@ -255,7 +259,7 @@ class Nearby(private val context: android.content.Context) : CarLink {
         } catch (e: NotReached) {
             throw CarError(e.message ?: "The car is not in Bluetooth range")
         }
-        val earlier = Store.reading()
+        val earlier = Store.reading(vin)
         val json = nearJson(vin, read.status, read.data, earlier?.first)
         // A sleeping car is left asleep: what is shown is the last full reading, with today's locks and doors.
         return if (read.data == null) Reading(json, earlier?.second ?: nowSeconds(), asleep = true)

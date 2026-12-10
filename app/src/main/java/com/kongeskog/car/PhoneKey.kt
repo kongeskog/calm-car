@@ -8,6 +8,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanFilter
@@ -25,11 +26,14 @@ import androidx.compose.runtime.mutableStateListOf
 import java.io.File
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -37,9 +41,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 
 /**
- * What happened while waiting by the car, newest last. Shown on the Bluetooth page when the status bar is
- * on, and written to `approach.log` in the app's own folder, where `adb pull` can fetch it:
- * the exchange with the car is not documented, and this is how it gets learned.
+ * What happened while waiting by the car(s), newest last. Shown on the Bluetooth page when the status bar is
+ * on, and written to `approach.log` in the app's own folder, where `adb pull` can fetch it.
  */
 object Approach {
     val recent = mutableStateListOf<String>()
@@ -61,18 +64,22 @@ object Approach {
 }
 
 /**
- * Keeps the app alive and listening for the car while "Unlock on approach" is on.
+ * Keeps the app alive and listening for every vehicle with "Unlock on approach" enabled (simultaneously,
+ * including multiple Teslas parked in the same garage).
  *
  * MuditaOS runs MediaTek DuraSpeed, which stops any app it has not whitelisted five minutes after the
- * screen goes off unless the app holds a foreground service. So this runs for as long as the setting is
- * on, not only near the car. Its notification is silent and of low importance, which MuditaOS keeps out
- * of the status bar.
+ * screen goes off unless the app holds a foreground service. Its notification is silent and of low
+ * importance, which MuditaOS keeps out of the status bar.
  */
 @SuppressLint("MissingPermission") // only started once Bluetooth.granted, and checked again before each scan
 class PhoneKeyService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private var watching: kotlinx.coroutines.Job? = null
-    @Volatile private var attending = false
+    private var watching: Job? = null
+    private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val retryAfter = ConcurrentHashMap<String, Long>()
+    private val failedConnects = ConcurrentHashMap<String, Int>()
+    private val watchSignal = Channel<Unit>(Channel.CONFLATED)
+
     @Volatile private var boostUntil = 0L
     @Volatile private var scanningBalanced = false
     @Volatile private var inPause = false
@@ -80,14 +87,20 @@ class PhoneKeyService : Service() {
     private var wakeWait: (() -> Unit)? = null
     private lateinit var wake: PowerManager.WakeLock
 
+    private fun wakeCoordinator() {
+        watchSignal.trySend(Unit)
+        wakeWait?.invoke()
+    }
+
     private fun boostScan() {
         val now = android.os.SystemClock.elapsedRealtime()
         boostUntil = now + BOOST_MS
-        if (attending || !canListen()) return
+        val wanted = Store.approachVins
+        if (wanted.all { activeJobs.containsKey(it) } || !canListen()) return
         // Switch out of LOW_POWER or backoff pause into a faster scan without hitting Android's 5-in-30s limit.
         if (inPause || (!scanningBalanced && now - lastScanStart > SCAN_RESTART_MIN_MS)) {
             stayAwake(5_000)
-            wakeWait?.invoke()
+            wakeCoordinator()
         }
     }
 
@@ -105,9 +118,8 @@ class PhoneKeyService : Service() {
     )
 
     /**
-     * Wakes the service after [delayMs] of real elapsed time (not CPU uptime). Coroutine delays pause while
-     * the phone sleeps, which previously let Android's 30-minute BLE scan timer downgrade the scan to
-     * opportunistic mode before it was refreshed.
+     * Wakes the service after [delayMs] of real elapsed time (not CPU uptime) so Android's 30-minute BLE
+     * scan timer never downgrades the scan to opportunistic mode during deep sleep.
      */
     private fun scheduleRefresh(delayMs: Long) {
         val at = android.os.SystemClock.elapsedRealtime() + delayMs
@@ -119,11 +131,6 @@ class PhoneKeyService : Service() {
         getSystemService(AlarmManager::class.java).cancel(refreshIntent())
     }
 
-    /**
-     * Bluetooth going off, as with the Offline+ switch, silently ends any listening under way, and nothing
-     * says so. So when it comes back on, the wait for the car is started afresh. Location turning back on
-     * and the real-time scan refresh alarm also wake the wait loop here.
-     */
     private val systemEvents = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
@@ -138,15 +145,15 @@ class PhoneKeyService : Service() {
                     }
                 }
                 LocationManager.MODE_CHANGED_ACTION -> {
-                    if (canListen() && !attending) {
+                    if (canListen()) {
                         Approach.note(context, "Location is back on")
                         stayAwake(5_000)
-                        wakeWait?.invoke()
+                        wakeCoordinator()
                     }
                 }
                 ACTION_REFRESH -> {
                     stayAwake(5_000)
-                    wakeWait?.invoke()
+                    wakeCoordinator()
                 }
                 Intent.ACTION_SCREEN_ON -> boostScan()
                 Intent.ACTION_USER_PRESENT -> {
@@ -157,10 +164,6 @@ class PhoneKeyService : Service() {
         }
     }
 
-    /**
-     * When the phone was last picked up and carried, by the phone's own clock. The sensor is a low-power one
-     * in the sensor chip that fires once when walking or riding begins and has to be set again each time.
-     */
     private var movedAt = android.os.SystemClock.elapsedRealtime()
     private val motion = object : android.hardware.TriggerEventListener() {
         override fun onTrigger(event: android.hardware.TriggerEvent?) {
@@ -173,7 +176,6 @@ class PhoneKeyService : Service() {
     private fun watchMotion() {
         val sensors = getSystemService(android.hardware.SensorManager::class.java)
         val sensor = sensors?.getDefaultSensor(android.hardware.Sensor.TYPE_SIGNIFICANT_MOTION)
-        // A phone with no such sensor can never be called still.
         hasMotion = sensor != null && sensors.requestTriggerSensor(motion, sensor)
     }
 
@@ -184,6 +186,10 @@ class PhoneKeyService : Service() {
 
     private fun startWatching() {
         watching?.cancel()
+        activeJobs.values.forEach { it.cancel() }
+        activeJobs.clear()
+        retryAfter.clear()
+        failedConnects.clear()
         watching = scope.launch { watch() }
     }
 
@@ -216,10 +222,8 @@ class PhoneKeyService : Service() {
             return START_NOT_STICKY
         }
         show()
-        if (!attending) {
-            stayAwake(5_000)
-            wakeWait?.invoke()
-        }
+        stayAwake(5_000)
+        wakeCoordinator()
         return START_STICKY
     }
 
@@ -233,6 +237,8 @@ class PhoneKeyService : Service() {
             val sensors = getSystemService(android.hardware.SensorManager::class.java)
             sensors.cancelTriggerSensor(motion, sensors.getDefaultSensor(android.hardware.Sensor.TYPE_SIGNIFICANT_MOTION))
         }
+        activeJobs.values.forEach { it.cancel() }
+        activeJobs.clear()
         scope.cancel()
         letSleep()
         super.onDestroy()
@@ -245,11 +251,21 @@ class PhoneKeyService : Service() {
                 setShowBadge(false)
             },
         )
+        val count = Store.approachVins.size
+        val text = if (count > 1) "Phone key active · $count cars" else "Phone key active"
         startForeground(
             NOTICE,
             Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_stat_car).setContentTitle("Car")
-                .setContentText("Phone key active").setOngoing(true).setShowWhen(false).build(),
+                .setContentText(text).setOngoing(true).setShowWhen(false).build(),
         )
+    }
+
+    private fun tag(vin: String, text: String): String {
+        if (Store.approachVins.size <= 1) return text
+        val name = Store.savedCar(vin)?.customName?.takeIf { it.isNotBlank() }
+            ?: Store.savedCar(vin)?.fleetName?.takeIf { it.isNotBlank() }
+            ?: "…${vin.takeLast(4)}"
+        return "[$name] $text"
     }
 
     private var scanFailed = false
@@ -258,7 +274,7 @@ class PhoneKeyService : Service() {
     private suspend fun pause(ms: Long) {
         if (ms <= 5_000) {
             stayAwake(ms + 2_000)
-            delay(ms)
+            kotlinx.coroutines.withTimeoutOrNull(ms) { watchSignal.receive() }
             return
         }
         inPause = true
@@ -279,92 +295,149 @@ class PhoneKeyService : Service() {
         }
     }
 
-    /** Waits for the car, stays with it while it is near, and starts over when it has gone. */
-    private suspend fun watch() {
-        Approach.note(this, "waiting for the car")
-        var failedConnects = 0
-        while (currentCoroutineContext().isActive) {
-            val vin = Store.vin
-            if (!wanted(this) || vin.isBlank()) {
-                pause(60_000)
-                continue
-            }
-            scanFailed = false
-            val car = hear(vin)
-            if (car == null) {
-                failedConnects = 0
-                pause(if (!scanFailed && canListen()) 1_000 else 60_000)
-                continue
-            }
+    private fun launchAttend(vin: String, device: BluetoothDevice) {
+        if (activeJobs.containsKey(vin)) return
+        val job = scope.launch {
             var connected = false
-            attending = true
             try {
                 Bluetooth.attend(
-                    this, vin, car, { Store.approachMoved && still() },
+                    this@PhoneKeyService, vin, device, { Store.approachMoved && still() },
                     onConnected = {
                         connected = true
                         letSleep()
                         Repo.bleConnected(vin)
                     },
                     onStatus = { Repo.heard(vin, it) },
-                ) { Approach.note(this, it) }
+                ) { Approach.note(this@PhoneKeyService, tag(vin, it)) }
             } finally {
-                attending = false
-            }
-            val waitMs = if (connected) {
-                failedConnects = 0
-                2_000L
-            } else {
-                failedConnects++
-                when (failedConnects) {
-                    1 -> 2_000L
-                    2 -> 5_000L
-                    else -> 10_000L
+                activeJobs.remove(vin)
+                val waitMs = if (connected) {
+                    failedConnects[vin] = 0
+                    2_000L
+                } else {
+                    val tries = (failedConnects[vin] ?: 0) + 1
+                    failedConnects[vin] = tries
+                    when (tries) {
+                        1 -> 2_000L
+                        2 -> 5_000L
+                        else -> 10_000L
+                    }
                 }
+                retryAfter[vin] = android.os.SystemClock.elapsedRealtime() + waitMs
+                if (vin in Store.approachVins) {
+                    Approach.note(this@PhoneKeyService, tag(vin, "waiting for the car"))
+                }
+                wakeCoordinator()
             }
-            // Straight back to listening: short pauses stay awake, longer edge-of-range backoff sleeps on an alarm.
-            pause(waitMs)
-            Approach.note(this, "waiting for the car")
         }
+        activeJobs[vin] = job
     }
 
     /**
-     * Listens for the car's announcement and returns the car when it is heard. Null when a long listen ends
-     * without it, or the phone cannot listen just now. The filter is what lets Android go on listening with the
-     * screen off; low power is enough, as the car announces itself several times a second.
+     * Multi-vehicle coordinator: scans with hardware filters for all disconnected approach-enabled VINs,
+     * spawns an independent [Bluetooth.attend] coroutine per heard car, and stops scanning completely
+     * whenever every enabled vehicle is already connected.
      */
+    private suspend fun watch() {
+        Approach.note(this, "waiting for the car")
+        while (currentCoroutineContext().isActive) {
+            while (watchSignal.tryReceive().isSuccess) {}
+            val wanted = Store.approachVins
+            // Drop any connections for cars whose approach toggle was turned off or whose key was forgotten.
+            for (vin in activeJobs.keys.toList()) {
+                if (vin !in wanted) {
+                    activeJobs.remove(vin)?.cancel()
+                    retryAfter.remove(vin)
+                    failedConnects.remove(vin)
+                }
+            }
+            if (!wanted(this) || wanted.isEmpty()) {
+                stopForeground(true)
+                stopSelf()
+                return
+            }
+
+            val now = android.os.SystemClock.elapsedRealtime()
+            val pending = wanted.filter { !activeJobs.containsKey(it) && now >= (retryAfter[it] ?: 0L) }
+            if (pending.isEmpty()) {
+                val waiting = wanted.filter { !activeJobs.containsKey(it) }
+                if (waiting.isNotEmpty()) {
+                    val waitMs = waiting.minOf { ((retryAfter[it] ?: now) - now).coerceAtLeast(250L) }
+                    pause(waitMs)
+                } else {
+                    // All approach-enabled vehicles are actively connected; zero BLE scan power needed.
+                    letSleep()
+                    watchSignal.receive()
+                }
+                continue
+            }
+
+            if (!canListen()) {
+                pause(60_000L)
+                continue
+            }
+
+            scanFailed = false
+            scanFor(pending)
+            if (scanFailed) pause(60_000L)
+        }
+    }
+
     private fun canListen() =
         getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == true &&
             getSystemService(LocationManager::class.java)?.isLocationEnabled != false
 
-    private suspend fun hear(vin: String): android.bluetooth.BluetoothDevice? {
-        if (!canListen()) return null
+    /**
+     * Scans with one hardware [ScanFilter] per pending VIN. When a car is heard, launches its attend job
+     * immediately; if multiple VINs were pending, keeps the scan open for a brief 1.5s coalescing window so
+     * a second car in the same garage is caught in the same scan before narrowing the hardware filter.
+     */
+    private suspend fun scanFor(pending: List<String>) {
+        if (!canListen() || pending.isEmpty()) return
         val adapter = getSystemService(BluetoothManager::class.java)?.adapter
-        val scanner = adapter?.takeIf { it.isEnabled }?.bluetoothLeScanner ?: return null
-        val name = bleName(vin)
+        val scanner = adapter?.takeIf { it.isEnabled }?.bluetoothLeScanner ?: return
+        val nameToVin = pending.associateBy { bleName(it) }
+        val filters = nameToVin.keys.map { ScanFilter.Builder().setDeviceName(it).build() }
         var listener: ScanCallback? = null
-        return try {
-            suspendCancellableCoroutine<android.bluetooth.BluetoothDevice?> { found ->
+        var coalesceJob: Job? = null
+        try {
+            suspendCancellableCoroutine<Unit> { done ->
+                fun finish() {
+                    coalesceJob?.cancel()
+                    if (done.isActive) done.resume(Unit)
+                }
+
                 val callback = object : ScanCallback() {
                     override fun onScanResult(type: Int, result: ScanResult) {
                         if (!result.isConnectable) return
-                        if (found.isActive) {
-                            // Keep the CPU awake from scan delivery through GATT connect and initial status.
-                            stayAwake(30_000)
+                        val devName = result.scanRecord?.deviceName ?: result.device.name ?: return
+                        val vin = nameToVin[devName] ?: return
+                        if (activeJobs.containsKey(vin)) return
+                        stayAwake(30_000)
+                        launchAttend(vin, result.device)
+                        if (pending.all { activeJobs.containsKey(it) }) {
                             runCatching { scanner.stopScan(this) }
-                            found.resume(result.device)
+                            finish()
+                        } else if (coalesceJob == null) {
+                            val cb = this
+                            coalesceJob = scope.launch {
+                                delay(COALESCE_MS)
+                                runCatching { scanner.stopScan(cb) }
+                                finish()
+                            }
                         }
                     }
 
                     override fun onScanFailed(errorCode: Int) {
                         scanFailed = true
                         Approach.note(this@PhoneKeyService, "Bluetooth scan failed ($errorCode)")
-                        if (found.isActive) found.resume(null)
+                        finish()
                     }
                 }
                 listener = callback
-                wakeWait = { if (found.isActive) found.resume(null) }
-                found.invokeOnCancellation {
+                wakeWait = { finish() }
+                done.invokeOnCancellation {
+                    coalesceJob?.cancel()
                     wakeWait = null
                     cancelRefresh()
                     runCatching { scanner.stopScan(callback) }
@@ -374,12 +447,10 @@ class PhoneKeyService : Service() {
                 val balanced = boostLeft > 2_000L
                 scanningBalanced = balanced
                 lastScanStart = now
-                // Refresh on real elapsed time, before Android's 30-minute opportunistic downgrade,
-                // or drop back to LOW_POWER once a motion/screen-on boost ends.
                 scheduleRefresh(if (balanced) boostLeft.coerceAtMost(BOOST_MS) else LISTEN_MS)
                 try {
                     scanner.startScan(
-                        listOf(ScanFilter.Builder().setDeviceName(name).build()),
+                        filters,
                         ScanSettings.Builder()
                             .setScanMode(if (balanced) ScanSettings.SCAN_MODE_BALANCED else ScanSettings.SCAN_MODE_LOW_POWER)
                             .build(),
@@ -389,10 +460,11 @@ class PhoneKeyService : Service() {
                 } catch (e: Exception) {
                     scanFailed = true
                     Approach.note(this@PhoneKeyService, "Bluetooth scan error: ${e.message ?: e.javaClass.simpleName}")
-                    if (found.isActive) found.resume(null)
+                    finish()
                 }
             }
         } finally {
+            coalesceJob?.cancel()
             scanningBalanced = false
             wakeWait = null
             cancelRefresh()
@@ -411,6 +483,9 @@ class PhoneKeyService : Service() {
          */
         private const val LISTEN_MS = 15 * 60_000L
 
+        /** Brief window after hearing one car to catch a second car in the same garage within one scan. */
+        private const val COALESCE_MS = 1_500L
+
         /** How long after motion or screen-on to scan in BALANCED mode before dropping back to LOW_POWER. */
         private const val BOOST_MS = 60_000L
 
@@ -422,7 +497,7 @@ class PhoneKeyService : Service() {
 
         @Volatile private var running = false
 
-        fun wanted(context: Context) = Store.approach && Store.bluetoothAdded && Bluetooth.granted(context)
+        fun wanted(context: Context) = Store.approachVins.isNotEmpty() && Bluetooth.granted(context)
 
         /**
          * Whether the service can hear the car however it was started. Android counts finding a Bluetooth
@@ -432,9 +507,8 @@ class PhoneKeyService : Service() {
             context.checkSelfPermission(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
 
         /**
-         * Starts the service when the setting, the key and the permission are all there, and stops it otherwise.
-         * It is started again even when running: a start from an open screen is what lets a service that
-         * came up at boot hear the car, when the phone has not been told to allow that all the time.
+         * Starts the service when at least one paired car has Unlock on approach on and Bluetooth is granted,
+         * and stops it otherwise.
          */
         fun sync(context: Context) {
             if (wanted(context)) {
