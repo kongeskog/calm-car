@@ -128,28 +128,67 @@ class Fleet(
     override suspend fun cars(): List<CarRef> {
         val cars = call("GET", "/api/1/vehicles").optJSONArray("response")
         if (cars == null || cars.length() == 0) throw CarError("No car on this Tesla account")
-        return List(cars.length()) { cars.getJSONObject(it) }.map { CarRef(it.getString("vin"), it.optString("display_name").ifBlank { "Car" }) }
+        return parseVehicleRefs(cars)
     }
 
     /**
      * Asking whether the car is online and reading Tesla's saved copy are both free and never wake it; only
-     * the live reading of an online car is billed.
+     * the live reading of an online car is billed. When Tesla marks the car `in_service`, `service_data` is
+     * checked for an estimated completion time or stage.
      */
     override suspend fun state(vin: String): Reading {
+        val status = check(vin)
         // Near the budget, looking falls back to Tesla's free saved copy.
-        if (online(vin) && Usage.allows(Usage.Kind.READ)) {
+        val reading = if (status.online && Usage.allows(Usage.Kind.READ)) {
             try {
                 // The position rides along in the same request, so it costs nothing extra.
                 val blocks = if (Store.locationAllowed) "$BLOCKS;location_data" else BLOCKS
                 val live = call("GET", "/api/1/vehicles/$vin/vehicle_data?endpoints=" + enc(blocks)).getJSONObject("response")
                 if (live.optString("vin").isBlank()) live.put("vin", vin)
-                seenOnline = nowSeconds()
-                return Reading(live, nowSeconds(), false)
+                seenOnline[vin] = nowSeconds()
+                Reading(live, nowSeconds(), false)
             } catch (e: Asleep) {
                 // It fell asleep in between; fall through to the saved copy.
+                savedOrServiceStub(vin, status.inService)
+            } catch (e: CarError) {
+                if (!status.inService) throw e
+                savedOrServiceStub(vin, inService = true)
             }
+        } else {
+            savedOrServiceStub(vin, status.inService)
         }
-        return saved(vin)
+        val inService = status.inService || reading.data.optBoolean("in_service", false)
+        reading.data.put("in_service", inService)
+        if (inService) {
+            serviceData(vin)?.let { reading.data.put("service_data", it) }
+        } else {
+            reading.data.remove("service_data")
+        }
+        return reading
+    }
+
+    private suspend fun savedOrServiceStub(vin: String, inService: Boolean): Reading = try {
+        saved(vin)
+    } catch (e: Asleep) {
+        if (!inService) throw e
+        Reading(JSONObject().put("vin", vin), nowSeconds(), true)
+    }
+
+    /** Optional details of an active service visit (`service_etc`, `service_status`). Only called while in service. */
+    private suspend fun serviceData(vin: String): JSONObject? {
+        if (!Usage.allows(Usage.Kind.READ)) return null
+        return try {
+            call("GET", "/api/1/vehicles/$vin/service_data").optJSONObject("response")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    override suspend fun alerts(vin: String): List<VehicleAlert> {
+        val body = call("GET", "/api/1/vehicles/$vin/recent_alerts").optJSONObject("response")
+        return parseAlerts(body)
     }
 
     /** Tesla's saved copy of the car: free, never wakes it, and may be some hours old. */
@@ -166,24 +205,34 @@ class Fleet(
         return Reading(saved, at?.div(1000) ?: throw Asleep(), true)
     }
 
-    /** When the car was last seen online, in epoch seconds. Trusted for a minute. */
-    private var seenOnline = 0L
+    /** When each car was last seen online, in epoch seconds. Trusted for a minute per VIN. */
+    private val seenOnline = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
-    /** Whether the car is online, which is free to ask and never wakes it. */
-    private suspend fun online(vin: String, reply: JSONObject? = null): Boolean {
-        val state = (reply ?: call("GET", "/api/1/vehicles/$vin")).optJSONObject("response")?.optString("state")
-        if (state == "online") seenOnline = nowSeconds()
-        return state == "online"
+    private data class VehicleCheck(val online: Boolean, val inService: Boolean)
+
+    /** Checks whether the car is online and whether it is in service. Free and never wakes it. */
+    private suspend fun check(vin: String, reply: JSONObject? = null): VehicleCheck {
+        val resp = (reply ?: call("GET", "/api/1/vehicles/$vin")).optJSONObject("response")
+        val online = resp?.optString("state") == "online"
+        val inService = resp?.optBoolean("in_service", false) == true
+        if (online) seenOnline[vin] = nowSeconds()
+        return VehicleCheck(online = online, inService = inService)
     }
 
     override suspend fun wake(vin: String): Boolean {
-        // A wake is the dearest request there is, so not for a car that is already up.
-        if (online(vin)) return true
-        if (online(vin, call("POST", "/api/1/vehicles/$vin/wake_up"))) return true
+        // A wake is the dearest request there is, so never for an in-service or already-awake car.
+        val before = check(vin)
+        if (before.inService) throw CarError("Car is in service")
+        if (before.online) return true
+        val waking = check(vin, call("POST", "/api/1/vehicles/$vin/wake_up"))
+        if (waking.inService) throw CarError("Car is in service")
+        if (waking.online) return true
         // Tesla says a car takes 10 to 60 seconds to connect. Asking for its state does not cost a second wake.
         repeat(15) {
             delay(4000)
-            if (online(vin)) return true
+            val now = check(vin)
+            if (now.inService) throw CarError("Car is in service")
+            if (now.online) return true
         }
         return false
     }
@@ -193,7 +242,7 @@ class Fleet(
      * car is bound to reject is never sent and billed.
      */
     private suspend fun requirePaired(vin: String) {
-        if (Store.paired) return
+        if (Store.paired(vin)) return
         if (!askPaired(vin)) throw CarError(NOT_PAIRED)
     }
 
@@ -203,7 +252,7 @@ class Fleet(
             .optJSONObject("response")
         val paired = status?.optJSONArray("key_paired_vins")
         val yes = paired != null && (0 until paired.length()).any { paired.optString(it) == vin }
-        Store.paired = yes
+        Store.setPaired(vin, yes)
         return yes
     }
 
@@ -216,8 +265,12 @@ class Fleet(
     override suspend fun send(vin: String, command: Command) {
         val key = key ?: throw CarError("This phone has no command key")
         requirePaired(vin)
-        // A command to a sleeping car is refused and still billed, so make sure it is up first.
-        if (nowSeconds() - seenOnline > 60 && !online(vin)) throw Asleep()
+        // A command to a sleeping or in-service car is refused (or unwelcome in the bay), so check for free first.
+        if (nowSeconds() - (seenOnline[vin] ?: 0L) > 60) {
+            val status = check(vin)
+            if (status.inService) throw CarError("Car is in service")
+            if (!status.online) throw Asleep()
+        }
         val encoded = command.encode()
         val domain = encoded.domain
         val session = Session(key, vin, domain, ::nowSeconds, Store.session(vin, domain.number))
@@ -241,11 +294,11 @@ class Fleet(
                 resynced = session.accept(out, reply)
                 if (resynced) save()
                 val opened = session.open(out, reply)
-                seenOnline = nowSeconds()
+                seenOnline[vin] = nowSeconds()
                 checkReply(domain, opened)
                 return
             } catch (e: Fault) {
-                if (e.code == MessageFault_E.MESSAGEFAULT_ERROR_UNKNOWN_KEY_ID) Store.paired = false
+                if (e.code == MessageFault_E.MESSAGEFAULT_ERROR_UNKNOWN_KEY_ID) Store.setPaired(vin, false)
                 if (e.code !in RETRY) throw explain(e)
                 // The car normally sends its current session along with these; without it, start over.
                 if (e.code in DESYNC && !resynced) {
@@ -296,4 +349,16 @@ class Fleet(
             MessageFault_E.MESSAGEFAULT_ERROR_INTERNAL,
         )
     }
+}
+
+/** Parses Tesla's `GET /api/1/vehicles` `response` array, detecting loaners and in-service status. */
+fun parseVehicleRefs(cars: org.json.JSONArray): List<CarRef> = List(cars.length()) { cars.getJSONObject(it) }.map { o ->
+    val loaner = o.optString("share_type_s").equals("TESLA_FLEET_CUSTOMER", ignoreCase = true)
+    val rawName = if (o.isNull("display_name")) "" else o.optString("display_name").trim()
+    CarRef(
+        vin = o.getString("vin").trim().uppercase(),
+        name = rawName.ifBlank { if (loaner) "Loaner" else "Car" },
+        inService = o.optBoolean("in_service", false),
+        loaner = loaner,
+    )
 }

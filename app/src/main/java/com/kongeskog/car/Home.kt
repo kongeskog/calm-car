@@ -1,11 +1,11 @@
 package com.kongeskog.car
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,51 +13,23 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.material.icons.outlined.AcUnit
-import androidx.compose.material.icons.outlined.Air
-import androidx.compose.material.icons.outlined.BatteryChargingFull
-import androidx.compose.material.icons.outlined.Bolt
-import androidx.compose.material.icons.outlined.ElectricalServices
-import androidx.compose.material.icons.outlined.EventSeat
-import androidx.compose.material.icons.outlined.Speed
-import androidx.compose.material.icons.outlined.Timer
-import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.outlined.WbSunny
-import androidx.compose.material.icons.outlined.Campaign
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.EvStation
-import androidx.compose.material.icons.outlined.Inventory2
-import androidx.compose.material.icons.outlined.Key
-import androidx.compose.material.icons.outlined.MusicNote
-import androidx.compose.material.icons.outlined.Pause
-import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.SkipNext
-import androidx.compose.material.icons.outlined.SkipPrevious
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.size
-import com.mudita.mmd.components.buttons.OutlinedButtonMMD
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.LockOpen
-import androidx.compose.material.icons.outlined.Luggage
-import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material.icons.outlined.Thermostat
-import androidx.compose.material.icons.outlined.Window
 import androidx.compose.material.icons.outlined.DirectionsCar
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Thermostat
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,30 +43,73 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mudita.mmd.components.divider.HorizontalDividerMMD
 import com.mudita.mmd.components.text.TextMMD
-import kotlin.math.roundToInt
 
 @Composable
 fun HomeScreen(open: (Page) -> Unit, onCustomizeQuick: (Int?) -> Unit = {}) {
     val car = Repo.car
     val idle = Repo.busy == null
     val context = LocalContext.current
+    val activeVin = Repo.activeVin()
+    val hasMultipleCars = if (Repo.demo) Repo.cars.size > 1 else Store.savedCars.size > 1
+
+    @Composable
+    fun HomeHeader(title: String, modifier: Modifier = Modifier) {
+        Row(
+            modifier.fillMaxWidth().height(44.dp).padding(start = 16.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                Modifier
+                    .weight(1f)
+                    .heightIn(min = 44.dp)
+                    .then(
+                        if (hasMultipleCars && !Repo.unset) {
+                            Modifier.clickable(enabled = Repo.pending == null) { open(Page.CARS) }
+                        } else {
+                            Modifier
+                        },
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextMMD(
+                    title,
+                    Modifier.weight(1f, fill = false),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (hasMultipleCars && !Repo.unset) {
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Icons.Outlined.KeyboardArrowDown, "Switch car", Modifier.size(24.dp))
+                }
+            }
+            if (!Repo.signedOut && !Repo.unset) IconButton(
+                onClick = { Repo.refresh(wake = Repo.asleep && car?.inService != true && (Repo.demo || Store.savedCar(activeVin)?.inService != true)) },
+                enabled = idle,
+            ) {
+                Icon(Icons.Outlined.Refresh, "Update")
+            }
+            IconButton(onClick = { open(Page.SETTINGS) }) { Icon(Icons.Outlined.Settings, "More") }
+        }
+    }
+
     Column(Modifier.fillMaxSize()) {
         if (car == null) {
-            AppBar("Car") {
-                if (!Repo.signedOut && !Repo.unset) IconButton(onClick = { Repo.refresh(wake = Repo.asleep) }, enabled = idle) {
-                    Icon(Icons.Outlined.Refresh, "Update")
-                }
-                IconButton(onClick = { open(Page.SETTINGS) }) { Icon(Icons.Outlined.Settings, "More") }
-            }
+            val fallbackTitle = if (Repo.unset) "Car" else Store.savedCar(activeVin)?.displayName ?: "Car"
+            HomeHeader(fallbackTitle, Modifier.padding(top = 8.dp))
+            HorizontalDividerMMD(thickness = 1.dp)
         }
         when {
             Repo.unset -> Welcome(onBluetooth = { open(Page.BLUETOOTH) }, onTesla = { open(Page.ACCOUNT) })
             Repo.signedOut -> Note(Login.status ?: "Sign in to your Tesla account to see the car", action = "Sign in") { Login.start(context) }
             // With Bluetooth alone there is nothing to read until this phone is a key on the car.
-            Repo.nearbyOnly && car == null && idle && (!Store.bluetoothAdded || !Bluetooth.granted(context)) ->
+            Repo.nearbyOnly && car == null && idle && (!Store.bluetoothAdded(activeVin) || !Bluetooth.granted(context)) ->
                 Note("Phone key not set up yet", action = "Continue setup") { open(Page.BLUETOOTH) }
             car == null -> when {
                 !idle -> Note(Repo.busy.orEmpty())
+                !Repo.demo && Store.savedCar(activeVin)?.inService == true ->
+                    Note("Car is in service", action = "Update") { Repo.refresh(wake = false) }
                 Repo.asleep -> Note("The car is asleep", action = "Wake") { Repo.refresh(wake = true) }
                 else -> Note(Repo.problem ?: "Could not read the car", action = "Try again") { Repo.refresh() }
             }
@@ -110,25 +125,17 @@ fun HomeScreen(open: (Page) -> Unit, onCustomizeQuick: (Int?) -> Unit = {}) {
                         Column {
                             // Unified Tesla-style top stage: tucks the car comfortably higher beneath
                             // the header while keeping full clearance for longest-case battery/status
-                            // text and an unclipped open trunk on the right.
+                            // text and an unclipped open trunk/Falcon Wing on the right.
                             Box(Modifier.fillMaxWidth()) {
-                                Model3CarVisual(
+                                CarVisual(
+                                    car.model,
                                     car.toVisualSpec(headlightsOn = Repo.pending == Command.Flash),
                                     Modifier
-                                        .padding(start = 16.dp, end = 16.dp, top = 38.dp)
+                                        .padding(start = 16.dp, end = 16.dp, top = 40.dp)
                                         .clickable { open(if (Repo.demo) Page.CAR_PREVIEW else Page.CONTROLS) },
                                 )
-                                Hero(car, Modifier.align(Alignment.TopStart).padding(top = 36.dp)) { open(Page.CHARGING) }
-                                Row(
-                                    Modifier.fillMaxWidth().height(40.dp).padding(start = 16.dp, end = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    TextMMD(car.name, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1)
-                                    if (!Repo.signedOut && !Repo.unset) IconButton(onClick = { Repo.refresh(wake = Repo.asleep) }, enabled = idle) {
-                                        Icon(Icons.Outlined.Refresh, "Update")
-                                    }
-                                    IconButton(onClick = { open(Page.SETTINGS) }) { Icon(Icons.Outlined.Settings, "More") }
-                                }
+                                Hero(car, Modifier.align(Alignment.TopStart).padding(top = 38.dp)) { open(Page.CHARGING) }
+                                HomeHeader(car.name)
                             }
                             QuickActions(car) { slot ->
                                 Feedback.touch()
@@ -150,7 +157,7 @@ fun HomeScreen(open: (Page) -> Unit, onCustomizeQuick: (Int?) -> Unit = {}) {
                                 }.orEmpty())
                             }
                             LineRow("Schedule", bold = true, icon = Icons.Outlined.Timer, onClick = { open(Page.SCHEDULES) }, divider = false) {
-                                Value(Timed.entries.mapNotNull { Store.schedule(it)?.takeIf { s -> s.enabled } }.minByOrNull { it.minutes }?.let { car.timeOfDay(it.minutes) }.orEmpty())
+                                Value(Timed.entries.mapNotNull { Store.schedule(it, activeVin)?.takeIf { s -> s.enabled } }.minByOrNull { it.minutes }?.let { car.timeOfDay(it.minutes) }.orEmpty())
                             }
                         }
                     }
@@ -235,9 +242,11 @@ private fun StatusSummary(car: CarState) {
     val at = Repo.fetchedAt
     val state = car.notices().take(1).joinToString(" · ").ifEmpty { if (car.driving == true) "Driving" else "Parked" }
     val reading = Repo.busy?.takeIf { Repo.pending == null }
+    val service = car.serviceSummary()
     TextMMD(
         when {
             reading != null -> if (reading.startsWith("Waking")) "Waking the car…" else "Updating…"
+            service != null -> service
             Repo.asleep && at != null -> "Asleep ${since(at)}".trim()
             at != null && nowSeconds() - at > STALE_SECONDS -> "Last seen ${ago(at)}"
             else -> state
@@ -247,17 +256,24 @@ private fun StatusSummary(car: CarState) {
 }
 
 /**
- * Interactive preview of every Model 3 visual state on e-ink. Only reachable in `--ez demo true` mode,
- * by tapping the car on Home.
+ * Interactive preview of every supported Tesla model and live visual state on E Ink. Only reachable in
+ * `--ez demo true` mode, by tapping the car on Home.
  */
 @Composable
 fun CarPreviewScreen(onBack: () -> Unit) {
+    var model by remember { mutableStateOf(Repo.car?.model ?: CarModel.MODEL_3) }
     var spec by remember { mutableStateOf(Repo.car?.toVisualSpec() ?: CarVisualSpec()) }
     Column(Modifier.fillMaxSize()) {
         AppBar("Car preview", onBack)
-        Model3CarVisual(spec, Modifier.padding(horizontal = 22.dp, vertical = 2.dp))
+        CarVisual(model, spec, Modifier.padding(horizontal = 22.dp, vertical = 2.dp))
         HorizontalDividerMMD(thickness = 1.dp)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            LineRow("Model") {
+                SmallButton(model.label) {
+                    val all = CarModel.entries
+                    model = all[(all.indexOf(model) + 1) % all.size]
+                }
+            }
             SettingRow("Locked (mirrors folded)", spec.locked) { spec = spec.copy(locked = it) }
             SettingRow("Front left door", spec.frontLeftDoorOpen) { spec = spec.copy(frontLeftDoorOpen = it) }
             SettingRow("Rear left door", spec.rearLeftDoorOpen) { spec = spec.copy(rearLeftDoorOpen = it) }

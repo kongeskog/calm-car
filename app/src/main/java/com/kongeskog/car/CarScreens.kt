@@ -180,7 +180,17 @@ fun ControlsScreen(onBack: () -> Unit, open: (Page) -> Unit) = CarScreen("Contro
 }
 
 @Composable
-fun AboutCarScreen(onBack: () -> Unit) = CarScreen("Car", onBack) { car, _ ->
+fun AboutCarScreen(onBack: () -> Unit, onModel: () -> Unit, onAlerts: () -> Unit) = CarScreen("Car", onBack) { car, _ ->
+    if (car.servicing) {
+        LineRow("Service", bold = true) { Value(car.serviceDetailStatus()) }
+        car.serviceInfo?.etcEpochSeconds?.let { etc ->
+            LineRow("Estimated ready") { Value(formatServiceEtc(etc, car.clock24)) }
+        }
+        car.serviceInfo?.visitNumber?.let { visit ->
+            LineRow("Visit") { Value(visit) }
+        }
+    }
+    LineRow("Model", onClick = onModel) { Value(car.model.label) }
     LineRow("Odometer") { Value(car.distance(car.odometerMiles)) }
     LineRow(if (car.tireWarning) "Front tires low" else "Front tires", bold = car.tireWarning) { Value(car.pressures(0)) }
     LineRow(if (car.tireWarning) "Rear tires low" else "Rear tires", bold = car.tireWarning) { Value(car.pressures(2)) }
@@ -190,6 +200,88 @@ fun AboutCarScreen(onBack: () -> Unit) = CarScreen("Car", onBack) { car, _ ->
         // Installing takes the car out of use for a while, so it asks first.
         if (car.updateReady) ConfirmRow("Update $update", "Install", "Install now?", Command.InstallUpdate)
         else LineRow("Update $update") { Value(car.updateProgress) }
+    }
+    if (Repo.demo || (Store.isFleetCar(car.vin) && !Repo.signedOut && !Repo.sparing)) {
+        val loaded = Repo.alerts
+        LineRow("Alerts", onClick = onAlerts) {
+            if (loaded != null) Value(if (loaded.isEmpty()) "None" else "${loaded.size}")
+        }
+    }
+}
+
+/**
+ * Recent diagnostic alerts from Tesla's `recent_alerts` endpoint, fetched only when this screen is opened
+ * or refreshed. Service-actionable (`service-fix`) alerts are emphasized with bold weight for E Ink.
+ */
+@Composable
+fun AlertsScreen(onBack: () -> Unit) {
+    val activeVin = Repo.activeVin()
+    val car = Repo.car
+    val alerts = Repo.alerts
+    val loading = Repo.alertsLoading
+    val error = Repo.alertsError
+    LaunchedEffect(activeVin) { Repo.loadAlerts() }
+    Column(Modifier.fillMaxSize()) {
+        AppBar("Alerts", onBack) {
+            IconButton(onClick = { Repo.loadAlerts(force = true) }, enabled = !loading) {
+                Icon(Icons.Outlined.Refresh, "Refresh alerts")
+            }
+        }
+        when {
+            loading && alerts == null -> Note("Reading alerts…")
+            error != null && alerts == null -> Note(error, action = "Try again") { Repo.loadAlerts(force = true) }
+            alerts.isNullOrEmpty() -> Note("No recent alerts")
+            else -> {
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                    alerts.forEach { alert ->
+                        val shortCode = shortAlertCode(alert.code).takeIf { it.isNotBlank() }
+                        val timeText = alert.at?.let { at ->
+                            car?.alertTime(at) ?: CarState(vin = activeVin, name = "Car").alertTime(at)
+                        }
+                        val meta = listOfNotNull(
+                            if (alert.needsService) "Service" else null,
+                            shortCode,
+                            timeText,
+                        ).joinToString(" · ")
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                            if (meta.isNotEmpty()) {
+                                TextMMD(
+                                    meta,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = if (alert.needsService) FontWeight.Bold else null,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Spacer(Modifier.height(4.dp))
+                            }
+                            TextMMD(
+                                alert.title,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = if (alert.needsService) FontWeight.Bold else null,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (!alert.detail.isNullOrBlank()) {
+                                Spacer(Modifier.height(4.dp))
+                                TextMMD(
+                                    alert.detail,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 4,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        HorizontalDividerMMD(thickness = 1.dp)
+                    }
+                }
+                if (error != null) {
+                    HorizontalDividerMMD(thickness = 1.dp)
+                    Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TextMMD(error, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 2)
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -1,59 +1,27 @@
 package com.kongeskog.car
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.material.icons.outlined.AcUnit
-import androidx.compose.material.icons.outlined.Air
-import androidx.compose.material.icons.outlined.BatteryChargingFull
-import androidx.compose.material.icons.outlined.Bolt
-import androidx.compose.material.icons.outlined.ElectricalServices
-import androidx.compose.material.icons.outlined.EventSeat
-import androidx.compose.material.icons.outlined.Speed
-import androidx.compose.material.icons.outlined.Timer
-import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.outlined.WbSunny
-import androidx.compose.material.icons.outlined.Campaign
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.EvStation
-import androidx.compose.material.icons.outlined.Inventory2
-import androidx.compose.material.icons.outlined.Key
-import androidx.compose.material.icons.outlined.MusicNote
-import androidx.compose.material.icons.outlined.Pause
-import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.SkipNext
-import androidx.compose.material.icons.outlined.SkipPrevious
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.size
-import com.mudita.mmd.components.buttons.OutlinedButtonMMD
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.LockOpen
-import androidx.compose.material.icons.outlined.Luggage
-import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material.icons.outlined.Thermostat
-import androidx.compose.material.icons.outlined.Window
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.DirectionsCar
-import androidx.compose.material.icons.outlined.Place
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,21 +32,22 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.mudita.mmd.components.divider.HorizontalDividerMMD
 import com.mudita.mmd.components.text.TextMMD
-import kotlin.math.roundToInt
 
 /**
- * The car straight over Bluetooth, for when there is no signal or no Tesla account. Adding the phone's
- * key takes a key card: ask the car here, tap the card on the console, then check.
+ * The active car straight over Bluetooth, for when there is no signal or no Tesla account. Adding the phone's
+ * key takes a key card: ask the car here, tap the card on the console, then check. Each vehicle can be paired
+ * independently with this phone's key and has its own Unlock on approach toggle.
  */
 @Composable
-fun BluetoothScreen(onBack: () -> Unit, onVin: () -> Unit) {
+fun BluetoothScreen(onBack: () -> Unit, onAddCar: () -> Unit) {
     val context = LocalContext.current
-    // With a Tesla account the car is the one chosen there. Without one, its VIN is typed here.
-    val typed = Store.clientId.isBlank()
     val vin = Store.vin
+    val activeCar = Store.savedCar(vin)
+    val fleetCar = Store.isFleetCar(vin)
+    val added = Store.bluetoothAdded(vin)
+    val approachOn = Store.approachEnabled(vin)
     val idle = Repo.busy == null
     var allowed by remember { mutableStateOf(Bluetooth.granted(context)) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { allowed = Bluetooth.granted(context) }
@@ -87,15 +56,23 @@ fun BluetoothScreen(onBack: () -> Unit, onVin: () -> Unit) {
         always = PhoneKeyService.always(context)
         PhoneKeyService.sync(context)
     }
-    // Setting up is a short sequence, shown one step at a time; a Tesla account already supplies the car.
-    val steps = if (typed) 3 else 2
+    // Setting up is a short sequence, shown one step at a time; a Fleet car already supplies the VIN.
+    val steps = if (fleetCar) 2 else 3
     fun step(n: Int) = "Step ${n + steps - 3} of $steps"
     Column(Modifier.fillMaxSize()) {
-        AppBar(if (Store.bluetoothAdded) "Bluetooth" else "Set up Bluetooth", onBack)
+        AppBar(if (added) "Bluetooth" else "Set up Bluetooth", onBack)
+        if (Store.savedCars.size > 1 && activeCar != null) {
+            LineRow("Car") { Value(activeCar.displayName) }
+        }
         when {
-            vin.isBlank() && !typed -> Guide("", "Sign in first", "Sign in to your Tesla account once, so the app knows which car is yours. Then come back here.") {}
+            vin.isBlank() && Store.clientId.isNotBlank() -> Guide(
+                "", "Sign in first",
+                "Sign in to your Tesla account once, or add a car by VIN to pair over Bluetooth.",
+            ) {
+                WideButton("Add car by VIN", onClick = onAddCar)
+            }
             vin.isBlank() -> Guide(step(1), "Which car", "Enter the car's VIN. You can find it on the car's screen under Controls, then Software.") {
-                WideButton("Enter VIN", onClick = onVin)
+                WideButton("Enter VIN", onClick = onAddCar)
             }
             !allowed -> Guide(
                 step(2), "Allow Bluetooth",
@@ -103,97 +80,192 @@ fun BluetoothScreen(onBack: () -> Unit, onVin: () -> Unit) {
             ) {
                 WideButton("Allow", enabled = idle) { ask.launch(Bluetooth.PERMISSIONS) }
             }
-            !Store.bluetoothAdded -> Guide(
+            !added -> Guide(
                 step(3), "Add this phone as a key",
                 "Sit in the car with a key card.\n\n1. Tap Send request.\n2. Tap the key card on the console, behind the cup holders.\n3. Tap Check.",
             ) {
                 // The key card tap is the owner's say-so: the car adds no key without it.
                 WideButton("Send request", enabled = idle) {
                     Repo.nearby("Sending the request") {
-                        Bluetooth.requestKey(Store.app, Store.vin)
+                        Bluetooth.requestKey(Store.app, vin)
                         Repo.report("Request sent. Tap a key card on the console, then Check.")
                     }
                 }
                 Spacer(Modifier.height(12.dp))
                 WideButton("Check", enabled = idle) {
                     Repo.nearby("Asking the car") {
-                        if (!Bluetooth.added(Store.app, Store.vin)) throw CarError("Not added yet. Tap the key card on the console, then Check.")
-                        Store.saveBluetoothAdded(true)
+                        if (!Bluetooth.added(Store.app, vin)) throw CarError("Not added yet. Tap the key card on the console, then Check.")
+                        Store.setBluetoothAdded(vin, true)
                         Repo.keyAdded()
                     }
                 }
-                if (typed) {
-                    Spacer(Modifier.height(12.dp))
-                    WideButton("Change VIN", enabled = idle, onClick = onVin)
-                }
             }
             else -> {
-                LineRow("Phone key on the car") {
-                    SmallButton("Forget", idle) {
-                        Store.saveBluetoothAdded(false)
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                    LineRow("Phone key on the car") {
+                        SmallButton("Forget", idle) {
+                            Store.setBluetoothAdded(vin, false)
+                            Bluetooth.drop(vin)
+                            PhoneKeyService.sync(context)
+                        }
+                    }
+                    if (!fleetCar) LineRow("VIN") { Value("…${vin.takeLast(6)}") }
+                    // Stay connected when near, so this car unlocks when a handle is pulled.
+                    SettingRow("Unlock on approach", approachOn) {
+                        Store.setApproach(vin, it)
+                        if (!it) Bluetooth.drop(vin)
                         PhoneKeyService.sync(context)
                     }
-                }
-                if (typed) LineRow("VIN", onClick = onVin) { Value("…${vin.takeLast(6)}") }
-                // Stay connected when near, so the car unlocks when a handle is pulled, as with Tesla's own app.
-                SettingRow("Unlock on approach", Store.approach) {
-                    Store.saveApproach(it)
-                    PhoneKeyService.sync(context)
-                }
-                // Android only lets a service that came up at boot find the car if location is allowed all the time.
-                if (Store.approach && !always) LineRow("Keep working after phone restarts") {
-                    SmallButton("Allow") { askAlways.launch(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION) }
-                }
-                // Against a relayed signal: a phone that has lain still for five minutes does not open a locked car.
-                if (Store.approach) SettingRow("Not while phone lies still", Store.approachMoved) { Store.saveApproachMoved(it) }
-                // What the service has seen and done, for finding faults.
-                if (Store.statusBar && Store.approach) {
-                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
-                        Approach.recent.takeLast(12).reversed().forEach {
-                            TextMMD(it, style = MaterialTheme.typography.bodySmall, maxLines = 4)
+                    // Android only lets a service that came up at boot find cars if location is allowed all the time.
+                    if (Store.approachVins.isNotEmpty() && !always) LineRow("Keep working after phone restarts") {
+                        SmallButton("Allow") { askAlways.launch(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION) }
+                    }
+                    // Against a relayed signal: a phone that has lain still for five minutes does not open a locked car.
+                    if (Store.approachVins.isNotEmpty()) SettingRow("Not while phone lies still", Store.approachMoved) { Store.saveApproachMoved(it) }
+                    // What the service has seen and done, for finding faults.
+                    if (Store.statusBar && Store.approachVins.isNotEmpty()) {
+                        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                            Approach.recent.takeLast(12).reversed().forEach {
+                                TextMMD(it, style = MaterialTheme.typography.bodySmall, maxLines = 4)
+                            }
                         }
                     }
                 }
             }
         }
-        Spacer(Modifier.weight(1f))
+        if (!added) Spacer(Modifier.weight(1f))
         StatusLine()
     }
 }
 
-/** Which of the account's cars the app shows. Only offered when there is more than one. */
+/**
+ * Vehicle switcher and manager: switch active vehicle in one tap, refresh vehicles from a signed-in Tesla
+ * account, edit a vehicle's nickname/model, or add a Bluetooth-only vehicle by VIN.
+ */
 @Composable
-fun CarsScreen(onBack: () -> Unit) {
-    // Asked once the app is free: a reading may still be under way when the page opens.
+fun CarsScreen(
+    onBack: () -> Unit,
+    onPicked: () -> Unit,
+    onAdd: () -> Unit,
+    onEdit: (String) -> Unit,
+) {
+    val activeVin = Repo.activeVin()
     val idle = Repo.busy == null
-    LaunchedEffect(idle) { if (idle && Repo.cars.isEmpty()) Repo.loadCars() }
+    val canSyncFleet = !Repo.demo && Store.clientId.isNotBlank() && Store.refreshToken.isNotBlank()
     Column(Modifier.fillMaxSize()) {
-        AppBar("Cars", onBack)
-        Repo.cars.forEach { car ->
-            val chosen = car.vin == Store.vin
-            Row(
-                Modifier.fillMaxWidth().height(RowHeight).clickable(enabled = Repo.busy == null && !chosen) {
-                    Repo.choose(car)
-                    onBack()
-                }.padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextMMD(
-                    car.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, maxLines = 1,
-                    fontWeight = if (chosen) FontWeight.Bold else null,
-                )
-                if (chosen) Icon(Icons.Outlined.Check, "Chosen")
+        AppBar("Cars", onBack) {
+            if (canSyncFleet) {
+                IconButton(onClick = { Repo.loadCars() }, enabled = idle) {
+                    Icon(Icons.Outlined.Refresh, "Refresh cars")
+                }
             }
-            HorizontalDividerMMD(thickness = 1.dp)
         }
-        Spacer(Modifier.weight(1f))
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            if (Repo.demo) {
+                Repo.cars.forEach { car ->
+                    val chosen = car.vin == activeVin
+                    val model = if (car.vin == Demo.VIN_Y) CarModel.MODEL_Y else CarModel.MODEL_3
+                    val battery = if (car.vin == Demo.VIN_Y) "54%" else "72%"
+                    CarListRow(
+                        title = car.name,
+                        subtitle = "${model.shortLabel} · $battery",
+                        chosen = chosen,
+                        enabled = Repo.pending == null,
+                        onSelect = {
+                            if (!chosen) Repo.choose(car.vin)
+                            onPicked()
+                        },
+                        onEdit = null,
+                    )
+                }
+            } else {
+                Store.savedCars.forEach { saved ->
+                    val chosen = saved.vin == activeVin
+                    val battery = Store.cachedBattery(saved.vin)?.let { "$it%" }
+                    val statusTag = when {
+                        saved.inService -> "In service"
+                        saved.loaner && !saved.displayName.contains("loaner", ignoreCase = true) -> "Loaner"
+                        else -> null
+                    }
+                    val keyTag = when {
+                        Store.bluetoothAdded(saved.vin) && Store.approachEnabled(saved.vin) -> "Approach"
+                        Store.bluetoothAdded(saved.vin) -> "Phone key"
+                        !saved.fromFleet -> "Bluetooth"
+                        else -> null
+                    }
+                    val subtitle = listOfNotNull(saved.resolvedModel().shortLabel, battery, statusTag, keyTag).joinToString(" · ")
+                    CarListRow(
+                        title = saved.displayName,
+                        subtitle = subtitle,
+                        chosen = chosen,
+                        enabled = Repo.pending == null,
+                        onSelect = {
+                            if (!chosen) Repo.choose(saved.vin)
+                            onPicked()
+                        },
+                        onEdit = { onEdit(saved.vin) },
+                    )
+                }
+                Column(Modifier.padding(16.dp)) {
+                    WideButton("Add car", enabled = idle, onClick = onAdd)
+                }
+            }
+        }
         StatusLine()
     }
+}
+
+@Composable
+private fun CarListRow(
+    title: String,
+    subtitle: String,
+    chosen: Boolean,
+    enabled: Boolean,
+    onSelect: () -> Unit,
+    onEdit: (() -> Unit)?,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(72.dp)
+            .clickable(enabled = enabled, onClick = onSelect)
+            .padding(start = 16.dp, end = if (onEdit != null) 4.dp else 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            TextMMD(
+                title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = if (chosen) FontWeight.Bold else null,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (subtitle.isNotBlank()) {
+                TextMMD(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (chosen) {
+            Icon(Icons.Outlined.Check, "Chosen", Modifier.size(24.dp))
+            if (onEdit != null) Spacer(Modifier.width(4.dp))
+        }
+        if (onEdit != null) {
+            IconButton(onClick = onEdit) {
+                Icon(Icons.Outlined.Edit, "Edit car")
+            }
+        }
+    }
+    HorizontalDividerMMD(thickness = 1.dp)
 }
 
 /** What this phone has asked of Tesla this calendar month, at Tesla's prices, and where the app will stop. */
 @Composable
 fun CostScreen(onBack: () -> Unit) {
+    val activeVin = Repo.activeVin()
     Column(Modifier.fillMaxSize()) {
         AppBar("Cost this month", onBack)
         @Composable
@@ -205,7 +277,7 @@ fun CostScreen(onBack: () -> Unit) {
         LineRow("Readings and wakes stop at") { Value("$%.0f".format(Usage.BUDGET - 1)) }
         LineRow("Commands stop at") { Value("$%.0f".format(Usage.BUDGET)) }
         // From the same point on, leave Tesla alone altogether and use Bluetooth until the month turns.
-        if (Store.bluetoothAdded) SettingRow("Bluetooth only from $%.0f".format(Usage.BUDGET - 1), Store.bluetoothAtLimit) {
+        if (Store.bluetoothAdded(activeVin) || Store.bluetoothCars.isNotEmpty()) SettingRow("Bluetooth only from $%.0f".format(Usage.BUDGET - 1), Store.bluetoothAtLimit) {
             Store.saveBluetoothAtLimit(it)
             Repo.resume()
         }
@@ -222,6 +294,8 @@ fun CostScreen(onBack: () -> Unit) {
 fun AccountScreen(onBack: () -> Unit, onKeys: () -> Unit, onCost: () -> Unit) {
     val context = LocalContext.current
     val idle = Repo.busy == null
+    val activeVin = Store.vin
+    val fleetActive = Store.isFleetCar(activeVin)
     Column(Modifier.fillMaxSize()) {
         AppBar("Tesla account", onBack)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
@@ -233,10 +307,13 @@ fun AccountScreen(onBack: () -> Unit, onKeys: () -> Unit, onCost: () -> Unit) {
             LineRow("Client ID and secret", onClick = onKeys) { Value(if (Store.clientId.isNotBlank() && Store.hasSecret) "Set" else "Not set") }
             if (!Repo.demo && Store.clientId.isNotBlank()) {
                 LineRow("Internet key") { Value(if (Store.hasCommandKey) "On this phone" else "Missing") }
-                if (Repo.signedOut) LineRow("Sign-in") { SmallButton("Sign in", idle) { Login.start(context) } }
+                if (Store.refreshToken.isBlank()) LineRow("Sign-in") { SmallButton("Sign in", idle) { Login.start(context) } }
                 else LineRow("Sign-in") { SmallButton("Sign out", idle) { Repo.signOut() } }
-                if (!Repo.signedOut) {
-                    LineRow(if (Store.paired) "Internet key on the car" else "Internet key not on the car") { SmallButton("Check", idle) { Repo.checkPaired() } }
+                if (Store.refreshToken.isNotBlank()) {
+                    if (fleetActive) {
+                        val paired = Store.paired(activeVin)
+                        LineRow(if (paired) "Internet key on the car" else "Internet key not on the car") { SmallButton("Check", idle) { Repo.checkPaired() } }
+                    }
                     LineRow("Location") { Value(if (Store.locationAllowed) "Allowed" else "Not allowed") }
                     LineRow("Cost this month", onClick = onCost) { Value(Usage.text()) }
                 }
