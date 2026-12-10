@@ -441,6 +441,10 @@ class QuickControlsTest {
         assertTrue(QuickControl.FRUNK.confirm() != null)
         assertTrue(QuickControl.START.confirm() != null)
         assertNull(QuickControl.TRUNK.confirm())
+        assertNull(QuickControl.TRUNK.blocked(lockedUnplugged))
+        assertEquals("Trunk is opening", QuickControl.TRUNK.blocked(lockedUnplugged.copy(trunkOpen = true, trunkMotion = TrunkMotion.OPENING)))
+        assertEquals("Trunk is closing", QuickControl.TRUNK.blocked(lockedUnplugged.copy(trunkOpen = true, trunkMotion = TrunkMotion.CLOSING)))
+        assertTrue(QuickControl.TRUNK.active(lockedUnplugged.copy(trunkOpen = false, trunkMotion = TrunkMotion.OPENING)))
         assertEquals("Frunk is already open", QuickControl.FRUNK.blocked(lockedUnplugged.copy(frunkOpen = true)))
     }
 }

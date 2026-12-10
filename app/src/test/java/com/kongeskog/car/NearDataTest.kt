@@ -127,6 +127,80 @@ class NearDataTest {
         assertEquals(false, awakeCar.portOpen)
     }
 
+    @Test fun trunkOpeningAndClosingStatesTrackMotionAndClearWhenSettled() {
+        fun trunkStatus(s: Vcsec.ClosureState_E) = Vcsec.VehicleStatus.newBuilder()
+            .setVehicleLockState(Vcsec.VehicleLockState_E.VEHICLELOCKSTATE_UNLOCKED)
+            .setClosureStatuses(Vcsec.ClosureStatuses.newBuilder().setRearTrunk(s))
+            .build()
+
+        val openingJson = nearJson(VIN, trunkStatus(Vcsec.ClosureState_E.CLOSURESTATE_OPENING), null, null)
+        val opening = parseState(openingJson)
+        assertEquals(true, opening.trunkOpen)
+        assertEquals(TrunkMotion.OPENING, opening.trunkMotion)
+        assertEquals(listOf("Trunk opening"), opening.notices())
+
+        val openJson = nearJson(VIN, trunkStatus(Vcsec.ClosureState_E.CLOSURESTATE_OPEN), null, openingJson)
+        val open = parseState(openJson)
+        assertEquals(true, open.trunkOpen)
+        assertEquals(TrunkMotion.NONE, open.trunkMotion)
+        assertEquals(listOf("Trunk open"), open.notices())
+
+        val closingJson = nearJson(VIN, trunkStatus(Vcsec.ClosureState_E.CLOSURESTATE_CLOSING), null, openJson)
+        val closing = parseState(closingJson)
+        assertEquals(true, closing.trunkOpen)
+        assertEquals(TrunkMotion.CLOSING, closing.trunkMotion)
+        assertEquals(listOf("Trunk closing"), closing.notices())
+
+        // Paused mid-way from the car dashboard reports AJAR, which clears motion so the user can still act.
+        val ajarJson = nearJson(VIN, trunkStatus(Vcsec.ClosureState_E.CLOSURESTATE_AJAR), null, closingJson)
+        val ajar = parseState(ajarJson)
+        assertEquals(true, ajar.trunkOpen)
+        assertEquals(TrunkMotion.NONE, ajar.trunkMotion)
+
+        val closedJson = nearJson(VIN, trunkStatus(Vcsec.ClosureState_E.CLOSURESTATE_CLOSED), null, closingJson)
+        val closed = parseState(closedJson)
+        assertEquals(false, closed.trunkOpen)
+        assertEquals(TrunkMotion.NONE, closed.trunkMotion)
+
+        // A reading without VCSEC status clears any stale trunk motion from an earlier snapshot.
+        val withoutStatus = parseState(nearJson(VIN, null, awake(), closingJson))
+        assertEquals(TrunkMotion.NONE, withoutStatus.trunkMotion)
+    }
+
+    @Test fun windowOpenStatesParseAndClearFromClosuresState() {
+        val openData = Vehicle.VehicleData.newBuilder()
+            .setClosuresState(
+                Vehicle.ClosuresState.newBuilder()
+                    .setWindowOpenDriverFront(true)
+                    .setWindowOpenPassengerFront(false)
+                    .setWindowOpenDriverRear(true)
+                    .setWindowOpenPassengerRear(false),
+            )
+            .build()
+        val openJson = nearJson(VIN, null, openData, null)
+        val openCar = parseState(openJson)
+        assertEquals(true, openCar.windowsOpen)
+        assertTrue(openCar.frontLeftWindowOpen)
+        assertTrue(openCar.rearLeftWindowOpen)
+        assertEquals(false, openCar.frontRightWindowOpen)
+        assertEquals(false, openCar.rearRightWindowOpen)
+        assertEquals(listOf("Windows open"), openCar.notices())
+
+        val closedData = Vehicle.VehicleData.newBuilder()
+            .setClosuresState(
+                Vehicle.ClosuresState.newBuilder()
+                    .setWindowOpenDriverFront(false)
+                    .setWindowOpenPassengerFront(false)
+                    .setWindowOpenDriverRear(false)
+                    .setWindowOpenPassengerRear(false),
+            )
+            .build()
+        val closedCar = parseState(nearJson(VIN, null, closedData, openJson))
+        assertEquals(false, closedCar.windowsOpen)
+        assertEquals(false, closedCar.frontLeftWindowOpen)
+        assertEquals(false, closedCar.rearLeftWindowOpen)
+    }
+
     @Test fun vinsAreTidiedAndChecked() {
         assertEquals(VIN, tidyVin(" 5yj3e1ea0mf000000 "))
         assertEquals(VIN, tidyVin("5YJ3E1EA-0MF000000"))

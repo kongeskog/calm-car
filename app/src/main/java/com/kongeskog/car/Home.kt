@@ -190,11 +190,13 @@ private fun QuickActions(car: CarState, onCustomize: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Store.quickControls.forEachIndexed { index, control ->
             val command = control.command(car)
+            val movingTrunk = control == QuickControl.TRUNK && car.trunkMotion != TrunkMotion.NONE
             QuickAction(
                 icon = control.icon(car),
                 caption = control.label,
                 active = control.active(car),
-                pending = Repo.pending == command,
+                pending = Repo.pending == command || movingTrunk,
+                enabled = Repo.busy == null && !movingTrunk,
                 onLongClick = { onCustomize(index) },
                 modifier = Modifier.weight(1f),
             ) {

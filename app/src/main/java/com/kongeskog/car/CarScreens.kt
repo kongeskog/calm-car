@@ -155,7 +155,11 @@ fun ChargingScreen(onBack: () -> Unit) = CarScreen("Charging", onBack) { car, id
 
 @Composable
 fun ControlsScreen(onBack: () -> Unit, open: (Page) -> Unit) = CarScreen("Controls", onBack) { car, idle ->
-    ActionRow(if (car.trunkOpen == true) "Trunk open" else "Trunk", if (car.trunkOpen == true) "Close" else "Open", Command.Trunk, icon = Icons.Outlined.Luggage)
+    when (car.trunkMotion) {
+        TrunkMotion.OPENING -> ActionRow("Trunk opening", "Close", Command.Trunk, icon = Icons.Outlined.Luggage, busy = true)
+        TrunkMotion.CLOSING -> ActionRow("Trunk closing", "Close", Command.Trunk, icon = Icons.Outlined.Luggage, busy = true)
+        TrunkMotion.NONE -> ActionRow(if (car.trunkOpen == true) "Trunk open" else "Trunk", if (car.trunkOpen == true) "Close" else "Open", Command.Trunk, icon = Icons.Outlined.Luggage)
+    }
     // The front trunk cannot be closed from here, so opening it asks first.
     ConfirmRow(if (car.frunkOpen == true) "Frunk open" else "Frunk", if (car.frunkOpen == true) null else "Open", "Open the frunk?", Command.Frunk, icon = Icons.Outlined.Inventory2)
     when (car.windowsOpen) {

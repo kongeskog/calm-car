@@ -6,6 +6,7 @@
     <!-- Unlock on approach: the app has to stay running and listening for the car, and start again after a restart. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!--
       Only for Bluetooth, and only asked for on its page. Finding the car means scanning, and
       the car announces itself as a beacon, which Android hides from apps that promise never to use scans for
@@ -56,6 +57,7 @@
         <receiver android:name=".BootReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
     </application>
