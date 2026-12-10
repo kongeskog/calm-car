@@ -274,7 +274,8 @@ object Repo {
         if (unset) return
         val vin = Store.vin
         // Keep the Tesla account's car list fresh in the background (free API call).
-        if (!signedOut && Store.clientId.isNotBlank() && Store.refreshToken.isNotBlank()) {
+        // Skip when no VIN is chosen yet: refresh() -> vin() is about to call link.cars() itself.
+        if (vin.isNotBlank() && !signedOut && Store.clientId.isNotBlank() && Store.refreshToken.isNotBlank()) {
             syncFleetCarsQuietly()
         }
         // With both ways set up, find out now whether the active car is near, before anything is tapped.
@@ -748,9 +749,9 @@ object Repo {
         placing[vin] = scope.launch {
             delay(3_000)
             if (nowSeconds() - (placedAt[vin] ?: 0L) < 30 || !Bluetooth.connected(vin)) return@launch
+            placedAt[vin] = nowSeconds()
             try {
                 val at = Bluetooth.position(Store.app, vin) ?: return@launch
-                placedAt[vin] = nowSeconds()
                 val existing = if (vin == Store.vin) position else Store.position(vin)
                 if (existing?.let { it.at > at.at } == true) return@launch
                 place(vin, at)
