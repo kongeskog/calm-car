@@ -83,6 +83,7 @@ class PhoneKeyService : Service() {
     @Volatile private var boostUntil = 0L
     @Volatile private var scanningBalanced = false
     @Volatile private var inPause = false
+    @Volatile private var watchingVins: Set<String> = emptySet()
     private var lastScanStart = 0L
     private var wakeWait: (() -> Unit)? = null
     private lateinit var wake: PowerManager.WakeLock
@@ -222,8 +223,13 @@ class PhoneKeyService : Service() {
             return START_NOT_STICKY
         }
         show()
-        stayAwake(5_000)
-        wakeCoordinator()
+        val wantedNow = Store.approachVins
+        // Only interrupt the coordinator when the set of approach-enabled cars changed, or while paused
+        // (e.g. after a scan error or permission grant). Never tear down a healthy active scan on app resume.
+        if (wantedNow != watchingVins || inPause) {
+            stayAwake(5_000)
+            wakeCoordinator()
+        }
         return START_STICKY
     }
 
@@ -231,6 +237,10 @@ class PhoneKeyService : Service() {
 
     override fun onDestroy() {
         running = false
+        pausedState = false
+        watchedVinsState = emptySet()
+        activeScanVins = emptySet()
+        activeScanStartedAt = 0L
         cancelRefresh()
         runCatching { unregisterReceiver(systemEvents) }
         runCatching {
@@ -278,6 +288,7 @@ class PhoneKeyService : Service() {
             return
         }
         inPause = true
+        pausedState = true
         try {
             suspendCancellableCoroutine<Unit> { cont ->
                 wakeWait = { if (cont.isActive) cont.resume(Unit) }
@@ -290,6 +301,7 @@ class PhoneKeyService : Service() {
             }
         } finally {
             inPause = false
+            pausedState = false
             wakeWait = null
             cancelRefresh()
         }
@@ -343,6 +355,8 @@ class PhoneKeyService : Service() {
         while (currentCoroutineContext().isActive) {
             while (watchSignal.tryReceive().isSuccess) {}
             val wanted = Store.approachVins
+            watchingVins = wanted
+            watchedVinsState = wanted
             // Drop any connections for cars whose approach toggle was turned off or whose key was forgotten.
             for (vin in activeJobs.keys.toList()) {
                 if (vin !in wanted) {
@@ -456,6 +470,8 @@ class PhoneKeyService : Service() {
                             .build(),
                         callback,
                     )
+                    activeScanVins = pending.toSet()
+                    activeScanStartedAt = now
                     letSleep()
                 } catch (e: Exception) {
                     scanFailed = true
@@ -466,6 +482,8 @@ class PhoneKeyService : Service() {
         } finally {
             coalesceJob?.cancel()
             scanningBalanced = false
+            activeScanVins = emptySet()
+            activeScanStartedAt = 0L
             wakeWait = null
             cancelRefresh()
             listener?.let { runCatching { scanner.stopScan(it) } }
@@ -496,6 +514,16 @@ class PhoneKeyService : Service() {
         private const val STILL_MS = 5 * 60_000L
 
         @Volatile private var running = false
+        @Volatile private var pausedState = false
+        @Volatile private var watchedVinsState: Set<String> = emptySet()
+        @Volatile private var activeScanVins: Set<String> = emptySet()
+        @Volatile private var activeScanStartedAt = 0L
+
+        /** How long the service has continuously been scanning for [vin] right now, or null if not scanning it. */
+        fun scanningForMs(vin: String): Long? {
+            if (!running || vin.isBlank() || vin !in activeScanVins) return null
+            return (android.os.SystemClock.elapsedRealtime() - activeScanStartedAt).coerceAtLeast(0L)
+        }
 
         fun wanted(context: Context) = Store.approachVins.isNotEmpty() && Bluetooth.granted(context)
 
@@ -508,10 +536,12 @@ class PhoneKeyService : Service() {
 
         /**
          * Starts the service when at least one paired car has Unlock on approach on and Bluetooth is granted,
-         * and stops it otherwise.
+         * and stops it otherwise. Avoids redundant service-start IPCs and scan restarts on routine app resumes
+         * when the running service is already watching the exact same set of cars.
          */
         fun sync(context: Context) {
             if (wanted(context)) {
+                if (running && !pausedState && Store.approachVins == watchedVinsState) return
                 try {
                     context.startForegroundService(Intent(context, PhoneKeyService::class.java))
                 } catch (e: Exception) {
