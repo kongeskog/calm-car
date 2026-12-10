@@ -28,8 +28,8 @@ android {
         applicationId = "com.kongeskog.car"
         minSdk = 31
         targetSdk = 31 // the Kompakt runs Android 12
-        versionCode = 10
-        versionName = "1.5.2"
+        versionCode = 11
+        versionName = "1.6.0"
         buildConfigField("String", "API_BASE", "\"$apiBase\"")
     }
     // The release key stays out of the repository: its location and passwords come from keystore.properties
