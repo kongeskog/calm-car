@@ -16,6 +16,9 @@ import org.json.JSONObject
  */
 private val tokens = Mutex()
 
+/** When each car was last seen online, in epoch seconds. Shared across [Fleet] instances and trusted for a minute per VIN. */
+private val seenOnline = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
 /** The login is gone or was never there. Signing in again happens on the PC. */
 class SignedOut : Exception("Not signed in")
 
@@ -204,9 +207,6 @@ class Fleet(
         saved.put("vin", vin)
         return Reading(saved, at?.div(1000) ?: throw Asleep(), true)
     }
-
-    /** When each car was last seen online, in epoch seconds. Trusted for a minute per VIN. */
-    private val seenOnline = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     private data class VehicleCheck(val online: Boolean, val inService: Boolean)
 
