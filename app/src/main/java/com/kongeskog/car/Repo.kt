@@ -5,12 +5,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.tesla.generated.universalmessage.UniversalMessage.Domain
+import com.tesla.generated.vcsec.Vcsec
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** The one car the app shows, and everything in progress on it. All state changes happen on the main thread. */
 object Repo {
@@ -123,6 +126,7 @@ object Repo {
         confirming?.cancel()
         looking?.cancel()
         placing?.cancel()
+        clearTrunkGuard()
         busy = null
         pending = null
         forced = forceDemo
@@ -135,7 +139,7 @@ object Repo {
         readAt = 0
         position = if (demo || unset) null else Store.position()
         if (!demo && !unset) Store.reading()?.let { (o, at) ->
-            car = shown(o)
+            car = shown(o).copy(position = null, trunkMotion = TrunkMotion.NONE)
             fetchedAt = at
         }
     }
@@ -235,25 +239,38 @@ object Repo {
     private suspend fun read() = take(state())
 
     private var glancing: kotlinx.coroutines.Job? = null
+    private var screenOn = false
+    private val glanceNow = Channel<Unit>(Channel.CONFLATED)
+
+    /** Called when the phone key connects to the car: sync right away if the app is on screen. */
+    fun bleConnected(vin: String) {
+        if (!demo && screenOn && vin == Store.vin) glanceNow.trySend(Unit)
+    }
 
     /**
      * While the app is on screen and a Bluetooth connection to the car is open, looks at the car every few
      * seconds, so that what is changed in the car shows here without asking. Only over Bluetooth, which is
-     * free; never through Tesla, and never waking a sleeping car. The screen only redraws if something changed.
+     * free; never through Tesla, and never waking a sleeping car. Unchanged readings do not redraw the screen.
      */
     fun onScreen(on: Boolean) {
+        screenOn = on
         glancing?.cancel()
+        while (glanceNow.tryReceive().isSuccess) {}
         if (!on) return
         glancing = scope.launch {
+            var immediate = Bluetooth.connected(Store.vin) && nowSeconds() - readAt >= 2
             while (true) {
-                delay(GLANCE_MS)
+                if (!immediate) {
+                    withTimeoutOrNull(GLANCE_MS) { glanceNow.receive() }
+                }
+                immediate = false
                 val vin = Store.vin
-                if (demo || unset || busy != null || !Store.bluetoothAdded || !Bluetooth.pinned(vin)) continue
+                if (demo || unset || busy != null || !Store.bluetoothAdded || !Bluetooth.connected(vin)) continue
                 val before = settled
                 try {
                     val r = Nearby(Store.app).state(vin, whole = false)
                     // A command sent meanwhile knows better than a look that began before it.
-                    if (busy == null && settled == before && confirming?.isActive != true) take(r)
+                    if (busy == null && settled == before && confirming?.isActive != true) take(r, quiet = true)
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -263,10 +280,75 @@ object Repo {
         }
     }
 
-    private const val GLANCE_MS = 10_000L
+    private const val GLANCE_MS = 3_000L
+    private const val TRUNK_CONFIRM_MS = 8_500L
+    private const val TRUNK_GUARD_MS = 10_000L
+    private const val TRUNK_MOTION_MAX_MS = 12_000L
 
-    private fun take(r: Reading) {
-        if (!demo) {
+    private var trunkGuard: kotlinx.coroutines.Job? = null
+    private var guardedTrunkMotion = TrunkMotion.NONE
+    private var trunkSawMotion = false
+
+    private fun clearTrunkGuard() {
+        trunkGuard?.cancel()
+        trunkGuard = null
+        guardedTrunkMotion = TrunkMotion.NONE
+        trunkSawMotion = false
+    }
+
+    private fun startTrunkGuard(timeoutMs: Long, motion: TrunkMotion) {
+        trunkGuard?.cancel()
+        trunkGuard = scope.launch {
+            delay(timeoutMs)
+            guardedTrunkMotion = TrunkMotion.NONE
+            trunkSawMotion = false
+            if (car?.trunkMotion == motion) {
+                car = car?.copy(trunkMotion = TrunkMotion.NONE)
+            }
+        }
+    }
+
+    /**
+     * Reconciles a reading against the short post-command trunk motion guard so a stale pre-motion frame
+     * cannot re-enable the trunk button mid-move, while VCSEC motion or arrival clears the guard cleanly.
+     */
+    private fun applyTrunkGuard(read: CarState): CarState {
+        if (read.trunkMotion != TrunkMotion.NONE) {
+            if (guardedTrunkMotion != TrunkMotion.NONE) trunkSawMotion = true
+            // Safety fallback so a BLE drop mid-move can never leave the trunk button stuck disabled.
+            startTrunkGuard(TRUNK_MOTION_MAX_MS, read.trunkMotion)
+            return read
+        }
+        val guarded = guardedTrunkMotion
+        if (guarded == TrunkMotion.NONE) {
+            trunkGuard?.cancel()
+            trunkGuard = null
+            return read
+        }
+        val reached = (guarded == TrunkMotion.CLOSING && read.trunkOpen == false) ||
+            (guarded == TrunkMotion.OPENING && read.trunkOpen == true)
+        if (trunkSawMotion || reached) {
+            clearTrunkGuard()
+            return read
+        }
+        return read.copy(trunkOpen = true, trunkMotion = guarded)
+    }
+
+    private fun afterCommand(command: Command) {
+        if (command == Command.Trunk && !demo) {
+            val motion = if (car?.trunkOpen == true) TrunkMotion.CLOSING else TrunkMotion.OPENING
+            guardedTrunkMotion = motion
+            trunkSawMotion = false
+            // Keep trunkOpen=true while moving so the visual does not flicker shut-open-shut before VCSEC confirms.
+            car = car?.copy(trunkOpen = true, trunkMotion = motion)
+            startTrunkGuard(TRUNK_GUARD_MS, motion)
+        } else {
+            car = car?.after(command)
+        }
+    }
+
+    private fun take(r: Reading, quiet: Boolean = false) {
+        if (!demo && !quiet) {
             // What was and was not in the reading, never the values: enough to see why something shows as a dash.
             fun has(o: org.json.JSONObject?) = "vin=${o?.has("vin")} odometer=${o?.optJSONObject("vehicle_state")?.has("odometer")} blocks=${o?.keys()?.asSequence()?.filter { o.optJSONObject(it) != null }?.joinToString(",")}"
             Log.i("Car", "reading: asleep=${r.asleep} new[${has(r.data)}] stored[${has(Store.reading()?.first)}]")
@@ -274,15 +356,18 @@ object Repo {
         if (r.asleep && !demo) carryOver(r.data, Store.reading()?.first)
         val read = shown(r.data)
         read.position?.let { place(it) }
+        val next = applyTrunkGuard(read.copy(position = null))
+        val unchanged = quiet && next == car && r.asleep == asleep && fetchedAt != null && r.at - fetchedAt!! < 60
+        readAt = nowSeconds()
+        if (unchanged) return
         if (!demo) {
             Store.saveReading(r.data, r.at)
             ChargeWatch.follow(Store.app, read)
         }
         // The position lives on its own, so that a reading with and without one still compare equal.
-        car = read.copy(position = null)
+        car = next
         fetchedAt = r.at
         asleep = r.asleep
-        readAt = nowSeconds()
     }
 
     private var confirming: kotlinx.coroutines.Job? = null
@@ -364,13 +449,25 @@ object Repo {
      * goes over the last reading, so the lock on the screen follows the car when a handle unlocks it. May
      * arrive when the app has no screen open, in which case only the stored reading changes.
      */
-    fun heard(vin: String, status: com.tesla.generated.vcsec.Vcsec.VehicleStatus) {
+    fun heard(vin: String, status: Vcsec.VehicleStatus) {
         if (demo || vin != Store.vin) return
         val earlier = Store.reading() ?: return
+        val before = car ?: shown(earlier.first).copy(position = null)
         val json = nearJson(vin, status, null, earlier.first)
-        Store.saveReading(json, earlier.second)
-        if (car != null) car = shown(json).copy(position = null)
-        notePlace(vin)
+        val next = applyTrunkGuard(shown(json).copy(position = null))
+        val changed = next != before
+        if (changed) {
+            Store.saveReading(json, earlier.second)
+            if (car != null) car = next
+        }
+        val nowAsleep = status.vehicleSleepStatus == Vcsec.VehicleSleepStatus_E.VEHICLE_SLEEP_STATUS_ASLEEP
+        val nowAwake = status.vehicleSleepStatus == Vcsec.VehicleSleepStatus_E.VEHICLE_SLEEP_STATUS_AWAKE
+        if (nowAsleep) asleep = true
+        // When the car wakes or changes state while the app is open, read infotainment right away.
+        if (screenOn && nowAwake && (asleep || changed)) glanceNow.trySend(Unit)
+        // Only ask for GPS when the car is awake and something actually changed (or we have no position yet);
+        // asking while asleep or on repeated locked ticks wastes GATT traffic during walk-up.
+        if (nowAwake && (changed || position == null)) notePlace(vin)
     }
 
     /**
@@ -409,11 +506,13 @@ object Repo {
      * is newer shows.
      */
     private fun notePlace(vin: String) {
-        placing?.cancel()
+        // Let an already-pending position check finish instead of cancelling it on the next status frame.
+        if (placing?.isActive == true) return
+        if (nowSeconds() - placedAt < 30) return
         placing = scope.launch {
             // Let the doors finish, and do not ask more than a couple of times a minute.
             delay(3_000)
-            if (nowSeconds() - placedAt < 30) return@launch
+            if (nowSeconds() - placedAt < 30 || !Bluetooth.connected(vin)) return@launch
             try {
                 val at = Bluetooth.position(Store.app, vin) ?: return@launch
                 placedAt = nowSeconds()
@@ -458,6 +557,7 @@ object Repo {
 
     /** Reads the car. A sleeping car is left asleep unless [wake] is set. */
     fun refresh(wake: Boolean = false) = attempt(if (wake) "Waking the car" else "Reading the car") {
+        clearTrunkGuard()
         if (wake) {
             if (!link.wake(vin())) throw CarError("The car did not wake")
             busy = "Reading the car"
@@ -466,12 +566,15 @@ object Repo {
     }
 
     /** Sends [command], waking the car first if it has to. */
-    fun run(command: Command) = attempt("Sending to the car", command) {
-        Usage.commanding = true
-        try {
-            carryOut(command)
-        } finally {
-            Usage.commanding = false
+    fun run(command: Command) {
+        if (command == Command.Trunk && car?.trunkMotion != null && car?.trunkMotion != TrunkMotion.NONE) return
+        attempt("Sending to the car", command) {
+            Usage.commanding = true
+            try {
+                carryOut(command)
+            } finally {
+                Usage.commanding = false
+            }
         }
     }
 
@@ -519,7 +622,7 @@ object Repo {
                     Bluetooth.send(Store.app, vin, command, quick = true)
                 }
                 asleep = false
-                car = car?.after(command)
+                afterCommand(command)
                 // The connection is open now, so the look afterwards is free too.
                 if (command != Command.Flash && command != Command.Honk && command != Command.Start) confirmLater()
                 return
@@ -567,7 +670,7 @@ object Repo {
                     if (handleRefused(command, security, r)) return
                     throw r
                 }
-                car = car?.after(command)
+                afterCommand(command)
                 return
             }
             // No answer does not mean nothing happened. Show what the car is really doing, and never resend.
@@ -576,7 +679,8 @@ object Repo {
             throw CarError("No answer. The car may still have acted.")
         }
         asleep = false
-        car = car?.after(command)
-        if (command != Command.Flash && command != Command.Honk && command != Command.Start) confirmLater()
+        afterCommand(command)
+        val confirmMs = if (command == Command.Trunk && !demo && !Bluetooth.connected(vin)) TRUNK_CONFIRM_MS else 4_000L
+        if (command != Command.Flash && command != Command.Honk && command != Command.Start) confirmLater(confirmMs)
     }
 }

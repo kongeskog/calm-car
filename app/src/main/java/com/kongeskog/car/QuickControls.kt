@@ -107,7 +107,7 @@ enum class QuickControl(val label: String, val shortLabel: String) {
         LOCK -> car.locked == false
         CLIMATE -> car.climateOn == true
         PORT -> car.portOpen == true
-        TRUNK -> car.trunkOpen == true
+        TRUNK -> car.trunkOpen == true || car.trunkMotion != TrunkMotion.NONE
         FRUNK -> car.frunkOpen == true
         DEFROST -> car.defrost == true
         WINDOWS -> car.windowsOpen == true
@@ -144,6 +144,11 @@ enum class QuickControl(val label: String, val shortLabel: String) {
 
     /** Reason not to send right now without waking or billing the car, or null when ready. */
     fun blocked(car: CarState): String? = when (this) {
+        TRUNK -> when (car.trunkMotion) {
+            TrunkMotion.OPENING -> "Trunk is opening"
+            TrunkMotion.CLOSING -> "Trunk is closing"
+            TrunkMotion.NONE -> null
+        }
         FRUNK -> if (car.frunkOpen == true) "Frunk is already open" else null
         CHARGE -> if (!car.pluggedIn) "Not plugged in" else null
         else -> null
