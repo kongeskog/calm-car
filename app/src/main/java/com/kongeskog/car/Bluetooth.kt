@@ -74,16 +74,25 @@ object Bluetooth {
     /** Minimum spacing between foreground [look] scans for the same VIN, preventing rapid switch scan bursts. */
     private const val LOOK_COOLDOWN_MS = 20_000L
 
-    /** How long [PhoneKeyService] must have been scanning for a VIN before we assume it is out of range. */
-    private const val PASSIVE_AWAY_MS = 10_000L
+    /** Initial VCSEC status timeout on passive phone-key connect (retries fast if the first frame drops). */
+    private const val PASSIVE_STATUS_MS = 2_500L
+
+    /** Below this RSSI, a passive connect tries once and returns to scanning instead of hammering an edge-of-range ad. */
+    private const val WEAK_CONNECT_RSSI = -85
 
     private class CarChannel {
-        val gate = Mutex()
+        val linkGate = Mutex()
+        val vcsecGate = Mutex()
+        val infoGate = Mutex()
         @Volatile var held: BleLink? = null
         @Volatile var pinned = false
+        var activeUsers = 0
         var letGo: Job? = null
         @Volatile var awayUntil = 0L
         @Volatile var lookedAt = 0L
+
+        fun domainGate(domain: Domain): Mutex =
+            if (domain == Domain.DOMAIN_VEHICLE_SECURITY) vcsecGate else infoGate
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -108,21 +117,27 @@ object Bluetooth {
      * Listens briefly for [vin] without connecting, so that by the time something is tapped the app knows
      * whether Bluetooth is worth trying first. Run when the app comes to the front.
      *
-     * Skips launching a duplicate scan when [PhoneKeyService] is already actively scanning for [vin]
-     * (marking [vin] away if the background scan has heard nothing for [PASSIVE_AWAY_MS]), and spaces
-     * repeated scans for the same VIN by [LOOK_COOLDOWN_MS] to avoid scan bursts when switching cars.
+     * Always performs a short `LOW_LATENCY` probe (rate-limited per VIN by [LOOK_COOLDOWN_MS]) unless [vin]
+     * is already connected or being attended by [PhoneKeyService]. If heard, clears the away window and hands
+     * the discovered device directly to [PhoneKeyService] so unlock-on-approach connects without waiting for
+     * the next low-power scan window.
      */
     suspend fun look(context: Context, vin: String) {
-        if (!granted(context) || vin.isBlank() || connected(vin)) return
-        PhoneKeyService.scanningForMs(vin)?.let { elapsed ->
-            if (elapsed >= PASSIVE_AWAY_MS) heard(vin, false)
-            return
-        }
+        if (!granted(context) || vin.isBlank() || connected(vin) || PhoneKeyService.isAttending(vin)) return
         val ch = channel(vin)
         val now = android.os.SystemClock.elapsedRealtime()
         if (ch.lookedAt != 0L && now - ch.lookedAt < LOOK_COOLDOWN_MS) return
         ch.lookedAt = now
-        BleLink(context, vin, QUICK_SCAN_MS).heard()?.let { heard(vin, it) }
+        when (val result = BleLink(context, vin, QUICK_SCAN_MS).spot()) {
+            is BleLink.Spot.Near -> {
+                heard(vin, true)
+                if (result.connectable && vin in Store.approachVins) {
+                    PhoneKeyService.onCarHeard(vin, result.device, result.rssi)
+                }
+            }
+            BleLink.Spot.Away -> heard(vin, false)
+            BleLink.Spot.Unknown -> {}
+        }
     }
 
     /** Whether a live Bluetooth connection to [vin] is open right now. */
@@ -136,7 +151,7 @@ object Bluetooth {
         if (vin.isBlank()) return
         val ch = channels[vin] ?: return
         scope.launch {
-            ch.gate.withLock {
+            ch.linkGate.withLock {
                 ch.letGo?.cancel()
                 ch.letGo = null
                 ch.pinned = false
@@ -148,21 +163,36 @@ object Bluetooth {
         }
     }
 
-    private suspend fun connect(context: Context, vin: String, quick: Boolean, known: BluetoothDevice? = null): BleLink =
+    private suspend fun connect(
+        context: Context,
+        vin: String,
+        quick: Boolean,
+        known: BluetoothDevice? = null,
+        maxTries: Int = 3,
+        connectMs: Long = BleLink.CONNECT_MS,
+    ): BleLink =
         connectGate.withLock {
-            fun fresh() = if (quick) BleLink(context, vin, QUICK_SCAN_MS, known) else BleLink(context, vin, known = known)
+            fun fresh() = BleLink(
+                context = context,
+                vin = vin,
+                scanMs = if (quick) QUICK_SCAN_MS else BleLink.SCAN_MS,
+                known = known,
+                connectMs = connectMs,
+            )
             var link = fresh()
-            // Android's first try at a device often fails outright, and a later one works. Tesla's own client
-            // keeps trying for twenty seconds; three goes is about that.
+            var lastStatus: Int? = null
+            // Android's first try at a device often fails outright, and a later one works. Interactive commands
+            // try up to three times; passive approach fails faster so the scanner can catch a closer/fresher ad.
             try {
-                for (go in 1..3) {
+                for (go in 1..maxTries) {
                     try {
                         link.connect()
                         break
                     } catch (e: Unsteady) {
+                        lastStatus = e.gattStatus
                         link.close()
-                        if (go == 3) throw CarError(e.message ?: "Could not connect to the car")
-                        delay(500)
+                        if (go == maxTries) throw ConnectFailed(e.message ?: "Could not connect to the car", lastStatus)
+                        delay(300)
                         link = fresh()
                     }
                 }
@@ -180,65 +210,78 @@ object Bluetooth {
         }
 
     /**
-     * Runs [work] on a connection to [vin], reusing the open channel if one exists. Until the connection is up
-     * nothing has gone to the car, and a failure is a [NotReached] when [quick] is set so the caller can fall
-     * back to Tesla's servers.
+     * Runs [work] on a connection to [vin], reusing the open channel if one exists. Only [CarChannel.linkGate]
+     * is held while opening or closing the link, while per-domain locks serialize VCSEC and Infotainment
+     * independently so slow infotainment reads never stall a passive handle-pull unlock.
      */
     private suspend fun <T> near(
-        context: Context, vin: String, quick: Boolean = false, known: BluetoothDevice? = null, work: suspend (BleLink) -> T,
+        context: Context,
+        vin: String,
+        quick: Boolean = false,
+        known: BluetoothDevice? = null,
+        maxConnectTries: Int = 3,
+        connectMs: Long = BleLink.CONNECT_MS,
+        onlyExisting: Boolean = false,
+        work: suspend (CarChannel, BleLink) -> T,
     ): T {
         if (!granted(context)) throw CarError("Bluetooth is not allowed")
         if (vin.isBlank()) throw CarError("The app does not know which car yet")
         val ch = channel(vin)
-        return ch.gate.withLock {
+        val link = ch.linkGate.withLock {
             ch.letGo?.cancel()
-            var link = ch.held?.takeIf { it.alive }
-            if (link == null) {
+            ch.letGo = null
+            var current = ch.held?.takeIf { it.alive }
+            if (current == null) {
+                if (onlyExisting) throw Dropped()
                 ch.held?.close()
                 ch.held = null
-                link = connect(context, vin, quick, known)
+                current = connect(context, vin, quick, known, maxConnectTries, connectMs)
+                ch.held = current
             }
-            try {
-                val result = work(link)
-                keep(ch, link)
-                result
-            } catch (e: Asleep) {
-                // Nothing went wrong with the connection, and the wake that follows wants it.
-                keep(ch, link)
-                throw e
-            } catch (e: Refused) {
-                // An application-level refusal from the car does not mean the Bluetooth link is broken.
-                if (link.alive) keep(ch, link) else {
-                    link.close()
-                    ch.held = null
+            ch.activeUsers++
+            current
+        }
+        var dropLink = false
+        try {
+            return work(ch, link)
+        } catch (e: Asleep) {
+            // Nothing went wrong with the connection, and the wake that follows wants it.
+            throw e
+        } catch (e: Refused) {
+            // An application-level refusal from the car does not mean the Bluetooth link is broken.
+            if (!link.alive) dropLink = true
+            throw e
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // Cancelling a background read or position check must never tear down the pinned phone-key link.
+            if (!ch.pinned || !link.alive) dropLink = true
+            throw e
+        } catch (e: Throwable) {
+            if (!link.alive || !(ch.pinned && e is CarError)) dropLink = true
+            throw e
+        } finally {
+            withContext(NonCancellable) {
+                ch.linkGate.withLock {
+                    ch.activeUsers = (ch.activeUsers - 1).coerceAtLeast(0)
+                    val stillHeld = ch.held === link
+                    if (stillHeld && (dropLink || !link.alive) && (!ch.pinned || !link.alive)) {
+                        if (ch.activeUsers == 0 || !link.alive) {
+                            ch.held = null
+                            link.close()
+                        }
+                    } else if (stillHeld && ch.activeUsers == 0 && !ch.pinned) {
+                        scheduleRelease(ch, link)
+                    }
                 }
-                throw e
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                // Cancelling a background read or position check must never tear down the pinned phone-key link.
-                if (ch.pinned && link.alive) keep(ch, link) else {
-                    link.close()
-                    ch.held = null
-                }
-                throw e
-            } catch (e: Throwable) {
-                if (ch.pinned && link.alive && e is CarError) {
-                    keep(ch, link)
-                } else {
-                    link.close()
-                    ch.held = null
-                }
-                throw e
             }
         }
     }
 
-    private fun keep(ch: CarChannel, link: BleLink) {
-        ch.held = link
-        if (ch.pinned) return
+    private fun scheduleRelease(ch: CarChannel, link: BleLink) {
+        ch.letGo?.cancel()
         ch.letGo = scope.launch {
             delay(HOLD_MS)
-            ch.gate.withLock {
-                if (ch.held === link && !ch.pinned) {
+            ch.linkGate.withLock {
+                if (ch.held === link && !ch.pinned && ch.activeUsers == 0) {
                     link.close()
                     ch.held = null
                 }
@@ -247,22 +290,10 @@ object Bluetooth {
     }
 
     /** Asks [vin] to add this phone's key. It does so when a key card is then tapped on the console. */
-    suspend fun requestKey(context: Context, vin: String) = near(context, vin) { link ->
+    suspend fun requestKey(context: Context, vin: String) = near(context, vin) { _, link ->
         link.send(addKeyRequest(key().publicBytes))
         // Give the request time to leave before the connection closes.
         delay(1000)
-    }
-
-    /** The car's next answer to [sent], skipping what it says unprompted or to others. */
-    private suspend fun answer(link: BleLink, sent: Outgoing, timeoutMs: Long): RoutableMessage? {
-        val until = android.os.SystemClock.elapsedRealtime() + timeoutMs
-        while (true) {
-            val left = until - android.os.SystemClock.elapsedRealtime()
-            if (left <= 0) return null
-            val raw = link.receive(left) ?: return null
-            val message = runCatching { RoutableMessage.parseFrom(raw) }.getOrNull() ?: continue
-            if (message.toDestination.routingAddress.toByteArray().contentEquals(sent.address)) return message
-        }
     }
 
     /**
@@ -270,11 +301,18 @@ object Bluetooth {
      * own client does: it changes nothing in the car, so repeating it is safe, and the first one is
      * sometimes lost.
      */
-    private suspend fun handshake(link: BleLink, session: Session) {
-        repeat(4) {
+    private suspend fun handshake(link: BleLink, session: Session, attempts: Int = 4) {
+        repeat(attempts) {
             val hello = session.hello()
-            link.send(hello.message.toByteArray())
-            val reply = answer(link, hello, 2_000) ?: return@repeat
+            val box = link.openMailbox(hello.address)
+            link.beginOp(2_000)
+            val reply = try {
+                link.send(hello.message.toByteArray())
+                link.receive(box, 2_000)
+            } finally {
+                link.closeMailbox(hello.address, box)
+                link.endOp()
+            } ?: return@repeat
             if (!session.accept(hello, reply)) {
                 val fault = reply.signedMessageStatus.signedMessageFault
                 throw if (fault != MessageFault_E.MESSAGEFAULT_ERROR_NONE) Fault(fault) else Untrusted("no session info")
@@ -285,14 +323,16 @@ object Bluetooth {
     }
 
     /** Whether [vin] has this phone's key yet. */
-    suspend fun added(context: Context, vin: String): Boolean = near(context, vin) { link ->
-        try {
-            handshake(link, Session(key(), vin, Domain.DOMAIN_VEHICLE_SECURITY, ::nowSeconds, direct = true))
-            true
-        } catch (e: Fault) {
-            if (e.code == MessageFault_E.MESSAGEFAULT_ERROR_UNKNOWN_KEY_ID) false else throw CarError("The car answered: ${words(e.code.name)}")
-        } catch (e: Dropped) {
-            throw CarError("The connection dropped")
+    suspend fun added(context: Context, vin: String): Boolean = near(context, vin) { ch, link ->
+        ch.vcsecGate.withLock {
+            try {
+                handshake(link, Session(key(), vin, Domain.DOMAIN_VEHICLE_SECURITY, ::nowSeconds, direct = true))
+                true
+            } catch (e: Fault) {
+                if (e.code == MessageFault_E.MESSAGEFAULT_ERROR_UNKNOWN_KEY_ID) false else throw CarError("The car answered: ${words(e.code.name)}")
+            } catch (e: Dropped) {
+                throw CarError("The connection dropped")
+            }
         }
     }
 
@@ -302,29 +342,48 @@ object Bluetooth {
      * With [quick], a car that turns out not to know this phone's key is a [NotReached]: it did nothing.
      */
     private suspend fun <T : Any> transact(
-        link: BleLink, vin: String, encoded: Encoded, quick: Boolean, asking: Boolean,
-        attempts: Int = 3, timeoutMs: Long = ANSWER_MS,
+        ch: CarChannel, link: BleLink, vin: String, encoded: Encoded, quick: Boolean, asking: Boolean,
+        attempts: Int = 3, timeoutMs: Long = ANSWER_MS, handshakeAttempts: Int = 4,
         silence: () -> String = { "The car did not answer" }, read: (ByteArray) -> T?,
-    ): T {
+    ): T = ch.domainGate(encoded.domain).withLock {
         val slot = encoded.domain.number + SLOT
         val session = Session(key(), vin, encoded.domain, ::nowSeconds, Store.session(vin, slot), direct = true)
         fun save() = Store.saveSession(vin, slot, session.export())
         val unsure = if (asking) "" else " The car may still have acted."
         var last: Exception = CarError("The car did not answer")
+        var sentCommand = false
         repeat(attempts) { attempt ->
             if (attempt > 0) delay(700)
             var resynced = false
             try {
-                if (!session.ready) handshake(link, session)
+                if (!session.ready) {
+                    try {
+                        handshake(link, session, attempts = handshakeAttempts)
+                    } catch (e: CarError) {
+                        if (quick && !sentCommand) throw NotReached(e.message ?: "The car did not answer")
+                        throw e
+                    }
+                }
                 val out = session.authorize(encoded.payload, LIFETIME)
                 save()
-                link.send(out.message.toByteArray())
-                while (true) {
-                    // Silence after an acknowledgement proves nothing.
-                    val reply = answer(link, out, timeoutMs) ?: throw CarError(silence())
-                    resynced = session.accept(out, reply)
-                    if (resynced) save()
-                    read(session.open(out, reply))?.let { return it }
+                if (!asking) sentCommand = true
+                val box = link.openMailbox(out.address)
+                link.beginOp(timeoutMs)
+                try {
+                    link.send(out.message.toByteArray())
+                    val until = android.os.SystemClock.elapsedRealtime() + timeoutMs
+                    while (true) {
+                        val left = until - android.os.SystemClock.elapsedRealtime()
+                        // Silence after an acknowledgement proves nothing.
+                        val reply = (if (left > 0) link.receive(box, left) else null)
+                            ?: throw if (quick && asking) NotReached(silence()) else CarError(silence())
+                        resynced = session.accept(out, reply)
+                        if (resynced) save()
+                        read(session.open(out, reply))?.let { return@withLock it }
+                    }
+                } finally {
+                    link.closeMailbox(out.address, box)
+                    link.endOp()
                 }
             } catch (e: Fault) {
                 if (e.code == MessageFault_E.MESSAGEFAULT_ERROR_UNKNOWN_KEY_ID) {
@@ -353,6 +412,7 @@ object Bluetooth {
                 Log.w("Car", "bluetooth: ${e.message}")
                 throw CarError("The car's reply could not be verified.$unsure")
             } catch (e: Dropped) {
+                if (quick && !sentCommand) throw NotReached("The connection dropped")
                 throw CarError("The connection dropped.$unsure")
             } catch (e: com.google.protobuf.InvalidProtocolBufferException) {
                 throw CarError("The car's reply made no sense.$unsure")
@@ -362,11 +422,11 @@ object Bluetooth {
     }
 
     /** Carries out a command on an open connection. */
-    private suspend fun perform(link: BleLink, vin: String, encoded: Encoded, quick: Boolean) {
+    private suspend fun perform(ch: CarChannel, link: BleLink, vin: String, encoded: Encoded, quick: Boolean) {
         if (encoded.domain == Domain.DOMAIN_VEHICLE_SECURITY) {
             var failing = false
             // Only an empty answer means done.
-            transact(link, vin, encoded, quick, asking = false, silence = {
+            transact(ch, link, vin, encoded, quick, asking = false, silence = {
                 if (failing) "The car could not do that" else "Sent, but the car did not confirm"
             }) { reply ->
                 when (readBleAnswer(reply)) {
@@ -380,7 +440,7 @@ object Bluetooth {
                 }
             }
         } else {
-            transact(link, vin, encoded, quick, asking = false, silence = { "Sent, but the car did not confirm" }) { reply ->
+            transact(ch, link, vin, encoded, quick, asking = false, silence = { "Sent, but the car did not confirm" }) { reply ->
                 checkReply(encoded.domain, reply)
             }
         }
@@ -388,12 +448,12 @@ object Bluetooth {
 
     /** What the car's security system knows: locks, doors, and whether the rest of the car is asleep. It never sleeps itself. */
     private suspend fun status(
-        link: BleLink, vin: String, quick: Boolean = false, attempts: Int = 3, timeoutMs: Long = ANSWER_MS,
+        ch: CarChannel, link: BleLink, vin: String, quick: Boolean = false, attempts: Int = 3, timeoutMs: Long = ANSWER_MS,
     ): Vcsec.VehicleStatus {
         val ask = Vcsec.UnsignedMessage.newBuilder().setInformationRequest(
             Vcsec.InformationRequest.newBuilder().setInformationRequestType(Vcsec.InformationRequestType.INFORMATION_REQUEST_TYPE_GET_STATUS),
         ).build().toByteArray()
-        return transact(link, vin, Encoded(Domain.DOMAIN_VEHICLE_SECURITY, ask), quick, asking = true, attempts = attempts, timeoutMs = timeoutMs) { reply ->
+        return transact(ch, link, vin, Encoded(Domain.DOMAIN_VEHICLE_SECURITY, ask), quick, asking = true, attempts = attempts, timeoutMs = timeoutMs) { reply ->
             val m = Vcsec.FromVCSECMessage.parseFrom(reply)
             if (m.hasNominalError()) throw CarError("The car refused: ${words(m.nominalError.genericError.name.removePrefix("GENERICERROR_"))}")
             if (m.hasVehicleStatus()) m.vehicleStatus else null
@@ -404,13 +464,13 @@ object Bluetooth {
 
     /** One kind of data from the car's main computer, which has to be awake. */
     private suspend fun data(
-        link: BleLink, vin: String, attempts: Int = 3, timeoutMs: Long = ANSWER_MS,
+        ch: CarChannel, link: BleLink, vin: String, attempts: Int = 3, timeoutMs: Long = ANSWER_MS, handshakeAttempts: Int = 4,
         ask: CarServer.GetVehicleData.Builder.() -> Unit,
     ): Vehicle.VehicleData {
         val action = CarServer.Action.newBuilder().setVehicleAction(
             CarServer.VehicleAction.newBuilder().setGetVehicleData(CarServer.GetVehicleData.newBuilder().apply(ask)),
         ).build().toByteArray()
-        return transact(link, vin, Encoded(Domain.DOMAIN_INFOTAINMENT, action), quick = false, asking = true, attempts = attempts, timeoutMs = timeoutMs) { reply ->
+        return transact(ch, link, vin, Encoded(Domain.DOMAIN_INFOTAINMENT, action), quick = false, asking = true, attempts = attempts, timeoutMs = timeoutMs, handshakeAttempts = handshakeAttempts) { reply ->
             val response = CarServer.Response.parseFrom(reply)
             if (response.actionStatus.result == CarServer.OperationStatus_E.OPERATIONSTATUS_ERROR) {
                 throw CarError("The car refused: ${response.actionStatus.resultReason.plainText.ifBlank { "no reason given" }}")
@@ -423,8 +483,8 @@ object Bluetooth {
      * Reads [vin] without waking it. Tesla's own client asks for one kind of data at a time, so this does
      * too. The battery, climate and doors are the reading; the rest is added if the car gives it.
      */
-    suspend fun read(context: Context, vin: String, quick: Boolean = false, whole: Boolean = true): NearReading = near(context, vin, quick) { link ->
-        val status = status(link, vin, quick)
+    suspend fun read(context: Context, vin: String, quick: Boolean = false, whole: Boolean = true): NearReading = near(context, vin, quick) { ch, link ->
+        val status = status(ch, link, vin, quick)
         if (status.asleep()) return@near NearReading(status, null)
         val all = Vehicle.VehicleData.newBuilder()
         val core = listOf<Pair<String, CarServer.GetVehicleData.Builder.() -> Unit>>(
@@ -437,7 +497,7 @@ object Bluetooth {
         for ((name, ask) in core) {
             if (!link.alive) break
             try {
-                all.mergeFrom(data(link, vin, ask = ask))
+                all.mergeFrom(data(ch, link, vin, ask = ask))
                 got++
             } catch (e: CarError) {
                 lastError = e
@@ -470,7 +530,7 @@ object Bluetooth {
         if (whole) for (extra in extras) {
             if (!link.alive) break
             try {
-                all.mergeFrom(data(link, vin, ask = extra))
+                all.mergeFrom(data(ch, link, vin, ask = extra))
             } catch (e: CarError) {
                 Log.i("Car", "bluetooth: part of the reading is missing: ${e.message}")
             }
@@ -480,33 +540,39 @@ object Bluetooth {
 
     /**
      * Where [vin] is, asked of the car itself over an already-open Bluetooth connection. Null if not
-     * connected, asleep (which it is left), or it does not answer quickly. Holds a brief wakelock so a
-     * background status tick never suspends mid-request while holding this car's gate against a handle pull.
+     * connected, asleep (which it is left), or it does not answer quickly. Runs Infotainment on its own
+     * domain gate so a slow GPS fetch never stalls a passive handle-pull unlock on VCSEC.
      */
     suspend fun position(context: Context, vin: String): Position? {
         if (!connected(vin)) return null
         val wake = context.getSystemService(android.os.PowerManager::class.java)
             ?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "car:ble_pos")
             ?.apply { setReferenceCounted(false) }
-        runCatching { wake?.acquire(8_000) }
+        runCatching { wake?.acquire(10_000) }
         return try {
-            near(context, vin) { link ->
-                if (!link.alive || status(link, vin, attempts = 1, timeoutMs = 3_000L).asleep()) return@near null
-                positionOf(data(link, vin, attempts = 1, timeoutMs = 4_000L) { setGetLocationState(CarServer.GetLocationState.getDefaultInstance()) })
+            near(context, vin, onlyExisting = true) { ch, link ->
+                if (!link.alive || status(ch, link, vin, attempts = 1, timeoutMs = 2_500L).asleep()) return@near null
+                positionOf(
+                    data(ch, link, vin, attempts = 1, timeoutMs = 4_000L, handshakeAttempts = 2) {
+                        setGetLocationState(CarServer.GetLocationState.getDefaultInstance())
+                    },
+                )
             }
+        } catch (e: Dropped) {
+            null
         } finally {
             if (wake?.isHeld == true) runCatching { wake.release() }
         }
     }
 
     /** Wakes [vin]'s main computer and waits for it. True once it is up. */
-    suspend fun wake(context: Context, vin: String): Boolean = near(context, vin) { link ->
-        if (!status(link, vin).asleep()) return@near true
+    suspend fun wake(context: Context, vin: String): Boolean = near(context, vin) { ch, link ->
+        if (!status(ch, link, vin).asleep()) return@near true
         val wake = Vcsec.UnsignedMessage.newBuilder().setRKEAction(Vcsec.RKEAction_E.RKE_ACTION_WAKE_VEHICLE).build().toByteArray()
-        perform(link, vin, Encoded(Domain.DOMAIN_VEHICLE_SECURITY, wake), quick = false)
+        perform(ch, link, vin, Encoded(Domain.DOMAIN_VEHICLE_SECURITY, wake), quick = false)
         repeat(20) {
             delay(1500)
-            if (!status(link, vin).asleep()) {
+            if (!status(ch, link, vin).asleep()) {
                 // The main computer says it is awake a little before it answers.
                 delay(1500)
                 return@near true
@@ -521,9 +587,9 @@ object Bluetooth {
      */
     suspend fun send(context: Context, vin: String, command: Command, quick: Boolean = false) {
         val encoded = command.encode()
-        near(context, vin, quick) { link ->
-            if (encoded.domain != Domain.DOMAIN_VEHICLE_SECURITY && status(link, vin, quick).asleep()) throw Asleep()
-            perform(link, vin, encoded, quick)
+        near(context, vin, quick) { ch, link ->
+            if (encoded.domain != Domain.DOMAIN_VEHICLE_SECURITY && status(ch, link, vin, quick).asleep()) throw Asleep()
+            perform(ch, link, vin, encoded, quick)
         }
     }
 
@@ -534,6 +600,7 @@ object Bluetooth {
      */
     suspend fun attend(
         context: Context, vin: String, car: BluetoothDevice?, still: () -> Boolean,
+        rssi: Int? = null,
         onConnected: () -> Unit = {},
         onStatus: (Vcsec.VehicleStatus) -> Unit, note: (String) -> Unit,
     ) {
@@ -541,57 +608,153 @@ object Bluetooth {
         val slot = Domain.DOMAIN_VEHICLE_SECURITY.number + SLOT
         fun session() = Session(key(), vin, Domain.DOMAIN_VEHICLE_SECURITY, ::nowSeconds, Store.session(vin, slot), direct = true)
         var locked = true
+        val maxTries = if (rssi != null && rssi < WEAK_CONNECT_RSSI) 1 else 2
         val link = try {
-            near(context, vin, known = car) { link ->
+            near(context, vin, known = car, maxConnectTries = maxTries, connectMs = BleLink.PASSIVE_CONNECT_MS) { _, link ->
                 // A check of the car's state proves the session works before anything depends on it.
-                val status = status(link, vin)
+                val status = status(ch, link, vin, attempts = 3, timeoutMs = PASSIVE_STATUS_MS)
                 locked = status.vehicleLockState == Vcsec.VehicleLockState_E.VEHICLELOCKSTATE_LOCKED
                 onStatus(status)
-                note("connected, car ${if (status.asleep()) "asleep" else "awake"}, ${words(status.vehicleLockState.name.removePrefix("VEHICLELOCKSTATE_"))}")
-                ch.pinned = true
+                val sig = rssi?.let { " (rssi $it)" }.orEmpty()
+                note("connected$sig, car ${if (status.asleep()) "asleep" else "awake"}, ${words(status.vehicleLockState.name.removePrefix("VEHICLELOCKSTATE_"))}")
+                ch.linkGate.withLock { ch.pinned = true }
                 link
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
+        } catch (e: ConnectFailed) {
+            val details = listOfNotNull(rssi?.let { "rssi $it" }, e.gattStatus?.let { "status $it" }).joinToString(", ")
+            val suffix = if (details.isNotEmpty()) " ($details)" else ""
+            note("could not connect$suffix: ${e.message}")
+            return
         } catch (e: Exception) {
-            note("could not connect: ${e.message}")
+            val sig = rssi?.let { " (rssi $it)" }.orEmpty()
+            note("could not connect$sig: ${e.message}")
             return
         }
-        onConnected()
         // The car sends each request twice, once bare and once in a routable message. One answer is enough.
         var answered: com.google.protobuf.ByteString? = null
+        var answeredRefused = false
+        val answeredDeviceInfo = mutableSetOf<Int>()
+        val auxJobs = mutableListOf<Job>()
+        var priorityGuard: Job? = null
+        fun dropPriority() {
+            priorityGuard?.cancel()
+            priorityGuard = null
+            link.setHighPriority(false)
+        }
         try {
+            onConnected()
+            if (!locked) {
+                link.setHighPriority(false)
+            } else {
+                // Re-request HIGH right after GATT discovery (Android reverts its discovery boost in
+                // onServicesDiscovered) and once more at +2.5s in case VCSEC slows idle intervals, then drop
+                // back to BALANCED after 45s if still locked (or immediately on unlock).
+                link.setHighPriority(true)
+                priorityGuard = scope.launch {
+                    delay(2_500)
+                    if (locked && link.alive) link.setHighPriority(true)
+                    delay(42_500)
+                    if (link.alive) link.setHighPriority(false)
+                }
+            }
             for (frame in link.unprompted) {
                 try {
                     val request = readPassive(frame)
                     if (request == null) {
                         val status = readStatus(frame)
-                        if (status == null) {
-                            note("car said ${frame.hexString()}")
-                        } else {
+                        if (status != null) {
+                            val wasLocked = locked
                             locked = status.vehicleLockState == Vcsec.VehicleLockState_E.VEHICLELOCKSTATE_LOCKED
+                            if (wasLocked && !locked) dropPriority()
                             onStatus(status)
                             note("car is ${words(status.vehicleLockState.name.removePrefix("VEHICLELOCKSTATE_"))}")
+                            continue
                         }
+                        val infoReq = readDeviceInfoRequest(frame)
+                        if (infoReq != null) {
+                            if (answeredDeviceInfo.add(infoReq)) {
+                                note("asked for device info ($infoReq); answering")
+                                // Run asynchronously and release vcsecGate right after sending so waiting for
+                                // a device-info ack can never block a handle-pull AuthenticationRequest.
+                                auxJobs += scope.launch {
+                                    try {
+                                        val sent = ch.vcsecGate.withLock {
+                                            val session = session()
+                                            if (!session.ready) handshake(link, session)
+                                            val out = session.authorize(appDeviceInfoAnswer(android.os.Build.MODEL.orEmpty()), LIFETIME)
+                                            Store.saveSession(vin, slot, session.export())
+                                            val box = link.openMailbox(out.address)
+                                            link.beginOp(1_500)
+                                            try {
+                                                link.send(out.message.toByteArray())
+                                                out.address to box
+                                            } catch (e: Throwable) {
+                                                link.closeMailbox(out.address, box)
+                                                link.endOp()
+                                                throw e
+                                            }
+                                        }
+                                        val (addr, box) = sent
+                                        val back = try {
+                                            link.receive(box, 1_500)
+                                        } finally {
+                                            link.closeMailbox(addr, box)
+                                            link.endOp()
+                                        }
+                                        if (back == null) {
+                                            note("no answer to device info")
+                                        } else {
+                                            val fault = back.signedMessageStatus.signedMessageFault
+                                            if (fault == MessageFault_E.MESSAGEFAULT_ERROR_NONE) {
+                                                note("car took device info")
+                                            } else {
+                                                note("car rejected device info: ${words(fault.name.removePrefix("MESSAGEFAULT_ERROR_"))}")
+                                            }
+                                        }
+                                    } catch (e: kotlinx.coroutines.CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        note("device info failed: ${e.message ?: e.javaClass.simpleName}")
+                                    }
+                                }
+                            }
+                            continue
+                        }
+                        val alert = readHandleAlert(frame)
+                        if (alert != null) {
+                            note(formatHandleAlert(alert))
+                            continue
+                        }
+                        note("car said ${frame.hexString()}")
                         continue
                     }
-                    if (request.sessionInfo.token == answered) continue
+                    val token = request.sessionInfo.token
                     val refuse = locked && still()
+                    if (!token.isEmpty && token == answered && answeredRefused == refuse) continue
                     note(
                         "asked for ${words(request.requestedLevel.name.removePrefix("AUTHENTICATION_LEVEL_"))}" +
                             " because ${request.reasonsForAuthList.joinToString { words(it.name.removePrefix("AUTHENTICATIONREASON_")) }.ifBlank { "nothing given" }}" +
                             if (refuse) "; refusing, the phone has not moved" else "; answering yes",
                     )
                     try {
-                        ch.gate.withLock {
+                        ch.vcsecGate.withLock {
                             val session = session()
                             val payload = passiveAnswer(request, refuse)
                             for (attempt in 1..2) {
                                 if (!session.ready) handshake(link, session)
                                 val out = session.authorize(payload, LIFETIME)
                                 Store.saveSession(vin, slot, session.export())
-                                link.send(out.message.toByteArray())
-                                val back = answer(link, out, 2_000)
+                                val box = link.openMailbox(out.address)
+                                link.beginOp(2_000)
+                                val back = try {
+                                    link.send(out.message.toByteArray())
+                                    link.receive(box, 2_000)
+                                } finally {
+                                    link.closeMailbox(out.address, box)
+                                    link.endOp()
+                                }
                                 if (back == null) {
                                     note("no answer to the reply")
                                     break
@@ -600,7 +763,8 @@ object Bluetooth {
                                 if (resynced) Store.saveSession(vin, slot, session.export())
                                 val fault = back.signedMessageStatus.signedMessageFault
                                 if (fault == MessageFault_E.MESSAGEFAULT_ERROR_NONE) {
-                                    answered = request.sessionInfo.token
+                                    answered = token
+                                    answeredRefused = refuse
                                     note("car took the reply")
                                     break
                                 }
@@ -622,10 +786,12 @@ object Bluetooth {
                 }
             }
         } finally {
+            priorityGuard?.cancel()
+            auxJobs.forEach { it.cancel() }
             note("connection ended")
             // Must happen even when the wait itself is being called off, or the next connection is never let go.
             withContext(NonCancellable) {
-                ch.gate.withLock {
+                ch.linkGate.withLock {
                     ch.pinned = false
                     if (ch.held === link) ch.held = null
                     link.close()
@@ -634,3 +800,6 @@ object Bluetooth {
         }
     }
 }
+
+/** A connection failure carrying the underlying Android GATT status for approach diagnostics. */
+internal class ConnectFailed(message: String, val gattStatus: Int?) : CarError(message)

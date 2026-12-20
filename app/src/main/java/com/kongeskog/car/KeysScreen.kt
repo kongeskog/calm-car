@@ -269,7 +269,7 @@ fun EditCarScreen(
                             ChargeWatch.cancel(Store.app, vin)
                             Bluetooth.drop(vin)
                             Store.removeCar(vin)
-                            PhoneKeyService.sync(context)
+                            PhoneKeyService.sync(context, fromForeground = true)
                             Repo.init()
                             onRemoved()
                         }

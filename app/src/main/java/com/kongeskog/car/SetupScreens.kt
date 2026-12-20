@@ -54,7 +54,7 @@ fun BluetoothScreen(onBack: () -> Unit, onAddCar: () -> Unit) {
     var always by remember { mutableStateOf(PhoneKeyService.always(context)) }
     val askAlways = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         always = PhoneKeyService.always(context)
-        PhoneKeyService.sync(context)
+        PhoneKeyService.sync(context, fromForeground = true)
     }
     // Setting up is a short sequence, shown one step at a time; a Fleet car already supplies the VIN.
     val steps = if (fleetCar) 2 else 3
@@ -106,7 +106,7 @@ fun BluetoothScreen(onBack: () -> Unit, onAddCar: () -> Unit) {
                         SmallButton("Forget", idle) {
                             Store.setBluetoothAdded(vin, false)
                             Bluetooth.drop(vin)
-                            PhoneKeyService.sync(context)
+                            PhoneKeyService.sync(context, fromForeground = true)
                         }
                     }
                     if (!fleetCar) LineRow("VIN") { Value("…${vin.takeLast(6)}") }
@@ -114,7 +114,7 @@ fun BluetoothScreen(onBack: () -> Unit, onAddCar: () -> Unit) {
                     SettingRow("Unlock on approach", approachOn) {
                         Store.setApproach(vin, it)
                         if (!it) Bluetooth.drop(vin)
-                        PhoneKeyService.sync(context)
+                        PhoneKeyService.sync(context, fromForeground = true)
                     }
                     // Android only lets a service that came up at boot find cars if location is allowed all the time.
                     if (Store.approachVins.isNotEmpty() && !always) LineRow("Keep working after phone restarts") {
