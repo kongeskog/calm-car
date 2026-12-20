@@ -38,6 +38,49 @@ enum AuthenticationRejection_E {
     AUTHENTICATIONREJECTION_NO_TOKEN = 3;
 }
 
+enum AppOperatingSystem {
+    APP_OS_UNKNOWN = 0;
+    APP_OS_ANDROID = 1;
+    APP_OS_IOS = 2;
+}
+
+enum UWBAvailability {
+    UWB_AVAILABILITY_UNKNOWN = 0;
+    UWB_AVAILABILITY_AVAILABLE = 1;
+    UWB_AVAILABILITY_UNAVAILABLE_UNSUPPORTED_DEVICE = 2;
+    UWB_AVAILABILITY_UNAVAILABLE_PERMISSION_DENIED = 3;
+    UWB_AVAILABILITY_UNAVAILABLE = 4;
+}
+
+message AppDeviceInfo {
+    bytes hardware_model_sha256 = 1;
+    AppOperatingSystem os = 2;
+    UWBAvailability UWBAvailable = 3;
+}
+
+message HandlePulledWithoutAuthDeviceSpecificPayload {
+    uint32 keyChannel = 1;
+    AuthenticationLevel_E authenticationLevel = 2;
+    bool present = 3;
+    sint32 RSSILeft = 4;
+    sint32 RSSIRight = 5;
+    sint32 RSSIRear = 6;
+    sint32 RSSICenter = 7;
+}
+
+message AlertHandlePulledWithoutAuth {
+    uint32 timeSinceAlertSet_ms = 1;
+    uint32 handlePulled = 2;
+    uint32 connectionCount = 3;
+    bool unknownDevicePresent = 4;
+    bool authRequested = 5;
+    repeated HandlePulledWithoutAuthDeviceSpecificPayload deviceSpecificPayload = 6;
+}
+
+message Alert {
+    AlertHandlePulledWithoutAuth alertHandlePulledWithoutAuth = 1;
+}
+
 message AuthenticationRequestToken {
     bytes token = 1;
 }
@@ -57,9 +100,12 @@ message AuthenticationResponse {
 // Stands in for VCSEC.FromVCSECMessage.
 message FromCar {
     AuthenticationRequest authenticationRequest = 3;
+    uint32 appDeviceInfoRequest = 44;
+    Alert alert = 45;
 }
 
 // Stands in for VCSEC.UnsignedMessage.
 message Unsigned {
     AuthenticationResponse authenticationResponse = 3;
+    AppDeviceInfo appDeviceInfo = 40;
 }

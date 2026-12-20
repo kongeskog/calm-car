@@ -412,11 +412,13 @@ sealed interface Command {
 }
 
 /**
- * Whether sending [this] a second time does no harm, because it sets something to a value. Not the ones that
- * flip or step whatever is there: those must never be sent again on a doubt.
+ * Whether sending [this] a second time does no harm, because it sets something to a value (e.g. Lock, Unlock,
+ * Climate, ChargeLimit). Excludes toggles, steps, and irreversible/timed actions that must never be sent again
+ * on a doubt.
  */
 val Command.repeatable
-    get() = this != Command.MediaToggle && this != Command.MediaNext && this != Command.MediaPrevious && this != Command.Trunk
+    get() = this != Command.MediaToggle && this != Command.MediaNext && this != Command.MediaPrevious &&
+        this != Command.Trunk && this != Command.Frunk && this != Command.Start
 
 /** The two things the car can be told to do at a set time. */
 enum class Timed(val label: String) { WARM("Warm the car"), CHARGE("Start charging") }

@@ -102,6 +102,10 @@ object Repo {
     private fun fleetClient(): Fleet = Fleet(
         BuildConfig.API_BASE,
         Store.commandKey.takeIf { it.isNotBlank() }?.let { runCatching { CommandKey.parse(it) }.getOrNull() },
+        onVehicleAccessError = {
+            fleetSyncedAt = 0L
+            scope.launch { syncFleetCarsQuietly() }
+        },
     )
 
     /** Chooses how the active car is reached. What is on the screen stays. */
@@ -237,7 +241,45 @@ object Repo {
     }
 
     /** When the Tesla account's vehicle list was last synced, in epoch seconds. */
-    private var fleetSyncedAt = 0L
+    @Volatile private var fleetSyncedAt = 0L
+
+    /** Called after a fresh in-app Tesla sign-in so the vehicle list is synced right away. */
+    fun onSignedIn() {
+        fleetSyncedAt = 0L
+        init()
+        resume()
+    }
+
+    /** Reconciles [Repo] after [Store.syncFleetCars] runs, handling removed active cars and Bluetooth->Fleet promotion. */
+    private fun afterFleetSync(beforeVin: String, beforeNearby: Boolean, inAttempt: Boolean) {
+        cars = Store.savedCars.map { CarRef(it.vin, it.displayName, it.inService, it.loaner) }
+        val vinChanged = Store.vin != beforeVin
+        val modeChanged = wantsNearby() != beforeNearby
+        when {
+            vinChanged -> {
+                val apply = {
+                    init()
+                    if (screenOn) onScreen(true)
+                    resume()
+                }
+                if (inAttempt) scope.launch { apply() } else apply()
+            }
+            modeChanged -> {
+                pick()
+                refreshDisplay()
+                if (!nearbyOnly && !signedOut && pending == null) {
+                    if (inAttempt) {
+                        scope.launch { refresh() }
+                    } else {
+                        working?.cancel()
+                        busy = null
+                        refresh()
+                    }
+                }
+            }
+            else -> refreshDisplay()
+        }
+    }
 
     /** Quietly syncs the Tesla account's vehicle list (GET /api/1/vehicles is free) so new cars and loaners appear automatically. */
     private fun syncFleetCarsQuietly() {
@@ -249,9 +291,10 @@ object Repo {
             try {
                 val all = fleetClient().cars()
                 fleetSyncedAt = nowSeconds()
+                val beforeVin = Store.vin
+                val beforeNearby = nearbyOnly
                 Store.syncFleetCars(all)
-                cars = Store.savedCars.map { CarRef(it.vin, it.displayName, it.inService, it.loaner) }
-                refreshDisplay()
+                afterFleetSync(beforeVin, beforeNearby, inAttempt = false)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -269,8 +312,8 @@ object Repo {
             fleetSyncedAt = 0L
             init()
         }
-        // A new month, or the credit running low, can change how the car is reached.
-        if (wantsNearby() != nearbyOnly) pick()
+        // A new month, credit running low, or recovered credentials can change how the car is reached.
+        if (wantsNearby() != nearbyOnly || (signedOut && Store.refreshToken.isNotBlank())) pick()
         if (unset) return
         val vin = Store.vin
         // Keep the Tesla account's car list fresh in the background (free API call).
@@ -321,10 +364,10 @@ object Repo {
         if (Store.clientId.isNotBlank() && Store.refreshToken.isNotBlank()) {
             val all = fleetClient().cars()
             fleetSyncedAt = nowSeconds()
+            val beforeVin = Store.vin
+            val beforeNearby = nearbyOnly
             Store.syncFleetCars(all)
-            cars = Store.savedCars.map { CarRef(it.vin, it.displayName, it.inService, it.loaner) }
-            if (wantsNearby() != nearbyOnly) pick()
-            refreshDisplay()
+            afterFleetSync(beforeVin, beforeNearby, inAttempt = true)
         } else {
             cars = Store.savedCars.map { CarRef(it.vin, it.displayName, it.inService, it.loaner) }
         }
@@ -890,9 +933,9 @@ object Repo {
                 if (handleRefused(vin, command, security, e)) return
                 throw e
             } catch (e: CarError) {
-                // A command that only sets a value can safely go through Tesla as well. One that flips or
-                // steps what is there cannot, as the car may have acted on the first.
-                if (security || !command.repeatable) throw e
+                // Commands that only set a value (including Lock/Unlock) can safely fall back to Tesla.
+                // Toggles, steps, and irreversible/timed actions (Trunk, Frunk, Start, Media) never do.
+                if (!command.repeatable) throw e
                 Log.i("Car", "bluetooth first failed, sending through Tesla: ${e.message}")
                 busy = "Sending to the car"
             }

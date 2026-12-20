@@ -404,10 +404,16 @@ class ScheduleTest {
     }
 
     @Test fun onlyValueSettingCommandsMayBeRepeated() {
+        assertTrue(Command.Lock.repeatable)
+        assertTrue(Command.Unlock.repeatable)
         assertTrue(Command.Climate(true).repeatable)
         assertTrue(Command.ChargeLimit(80).repeatable)
         assertEquals(false, Command.MediaToggle.repeatable)
+        assertEquals(false, Command.MediaNext.repeatable)
+        assertEquals(false, Command.MediaPrevious.repeatable)
         assertEquals(false, Command.Trunk.repeatable)
+        assertEquals(false, Command.Frunk.repeatable)
+        assertEquals(false, Command.Start.repeatable)
     }
 
     @Test fun checkReplyThrowsRefusedWithCarReason() {

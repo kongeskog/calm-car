@@ -43,8 +43,11 @@ class PassiveTest {
         val broadcast = RoutableMessage.newBuilder()
             .setFromDestination(Destination.newBuilder().setDomain(Domain.DOMAIN_VEHICLE_SECURITY)).build().toByteArray()
         assertTrue(isAnswer(reply))
+        assertTrue(parseAnswer(reply)!!.toDestination.routingAddress.toByteArray().contentEquals(ByteArray(16) { 1 }))
         assertFalse(isAnswer(broadcast))
+        assertNull(parseAnswer(broadcast))
         assertFalse(isAnswer(asked))
+        assertNull(parseAnswer(asked))
     }
 
     /** UnsignedMessage field 3, level as asked: never more than the car requested. */
@@ -69,5 +72,53 @@ class PassiveTest {
         // No doors mentioned means all shut, so the open door from before must not linger.
         assertEquals(emptyList<String>(), after.doorsOpen)
         assertNull(readStatus(asked))
+
+        // Bare (non-routed) FromVCSECMessage.vehicleStatus captured from the car on approach.
+        val bare = readStatus(bytes("0a180a0c08031003180320032803300310011802200142020801"))!!
+        val bareCar = parseState(nearJson("V", bare, null, null))
+        assertEquals(true, bareCar.locked)
+        assertEquals(emptyList<String>(), bareCar.doorsOpen)
+    }
+
+    /** Real AppDeviceInfoRequest and AlertHandlePulledWithoutAuth frames captured from the car. */
+    @Test fun deviceInfoRequestsAndHandleAlertsAreParsed() {
+        assertEquals(1, readDeviceInfoRequest(bytes("320208003a0208025203e00201")))
+        assertEquals(2, readDeviceInfoRequest(bytes("320208003a0208025203e00202")))
+        assertNull(readDeviceInfoRequest(asked))
+
+        val encoded = appDeviceInfoAnswer("Kompakt")
+        val decoded = Passive.Unsigned.parseFrom(encoded)
+        assertTrue(decoded.hasAppDeviceInfo())
+        assertEquals(32, decoded.appDeviceInfo.hardwareModelSha256.size())
+        assertEquals(Passive.AppOperatingSystem.APP_OS_ANDROID, decoded.appDeviceInfo.os)
+        assertEquals(Passive.UWBAvailability.UWB_AVAILABILITY_UNAVAILABLE_UNSUPPORTED_DEVICE, decoded.appDeviceInfo.uwbAvailable)
+
+        val alert = readHandleAlert(
+            bytes("320208003a020802521aea02170a15088b081801320e080a20810128a101309701388f01"),
+        )!!
+        assertEquals(1035, alert.timeSinceAlertSetMs)
+        assertEquals(1, alert.connectionCount)
+        assertFalse(alert.authRequested)
+        val dev = alert.deviceSpecificPayloadList.single()
+        assertEquals(10, dev.keyChannel)
+        assertFalse(dev.present)
+        assertEquals(-65, dev.rssiLeft)
+        assertEquals(-81, dev.rssiRight)
+        assertEquals(-76, dev.rssiRear)
+        assertEquals(-72, dev.rssiCenter)
+        assertEquals(
+            "handle pulled without auth (1035ms ago, conns=1, present=false, L=-65 R=-81 Rear=-76 C=-72)",
+            formatHandleAlert(alert),
+        )
+
+        // Sentinel RSSI values (127 = N/A) are omitted from the formatted summary.
+        val sparse = readHandleAlert(
+            bytes("320208003a020802521aea02170a1508940c1801320e080920fe0128fe0130fe01389101"),
+        )!!
+        assertEquals(1556, sparse.timeSinceAlertSetMs)
+        assertEquals(
+            "handle pulled without auth (1556ms ago, conns=1, present=false, C=-73)",
+            formatHandleAlert(sparse),
+        )
     }
 }

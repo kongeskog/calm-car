@@ -29,6 +29,7 @@ class BleFrames(private val now: () -> Long = { System.nanoTime() / 1_000_000 })
     private var last = 0L
 
     /** Takes one piece as it arrives and returns every message it completes. */
+    @Synchronized
     fun take(piece: ByteArray): List<ByteArray> {
         // A long silence means the rest of an unfinished message is never coming.
         val t = now()
@@ -106,13 +107,19 @@ fun readBleAnswer(reply: ByteArray): BleAnswer {
  */
 
 /**
+ * Parses [frame] as an answer to something the app asked: a routable message addressed back to a request.
+ * Returns null for everything else (unprompted car broadcasts and passive auth requests).
+ */
+fun parseAnswer(frame: ByteArray): RoutableMessage? {
+    val m = runCatching { RoutableMessage.parseFrom(frame) }.getOrNull() ?: return null
+    return if (m.hasFromDestination() && !m.toDestination.routingAddress.isEmpty) m else null
+}
+
+/**
  * Whether [frame] is an answer to something the app asked: a routable message addressed back to a request.
  * Everything else is the car talking unprompted, which is how it asks a phone key to prove it is there.
  */
-fun isAnswer(frame: ByteArray): Boolean {
-    val m = runCatching { RoutableMessage.parseFrom(frame) }.getOrNull() ?: return false
-    return m.hasFromDestination() && !m.toDestination.routingAddress.isEmpty
-}
+fun isAnswer(frame: ByteArray): Boolean = parseAnswer(frame) != null
 
 /** The car's request for the phone key to authenticate, if [frame] is one, bare or inside a routable message. */
 fun readPassive(frame: ByteArray): Passive.AuthenticationRequest? {
@@ -126,13 +133,65 @@ fun readPassive(frame: ByteArray): Passive.AuthenticationRequest? {
 
 /**
  * The car's own news of its locks and doors, if [frame] is that. A connected phone key is told whenever
- * they change, in a routable message addressed to nobody in particular.
+ * they change, either in a routable message addressed to nobody in particular or bare.
  */
 fun readStatus(frame: ByteArray): Vcsec.VehicleStatus? {
-    val routed = runCatching { RoutableMessage.parseFrom(frame) }.getOrNull() ?: return null
-    if (!routed.hasFromDestination() || routed.protobufMessageAsBytes.isEmpty) return null
-    return runCatching { Vcsec.FromVCSECMessage.parseFrom(routed.protobufMessageAsBytes) }.getOrNull()
+    val routed = runCatching { RoutableMessage.parseFrom(frame) }.getOrNull()
+    if (routed != null && routed.hasFromDestination() && !routed.protobufMessageAsBytes.isEmpty) {
+        return runCatching { Vcsec.FromVCSECMessage.parseFrom(routed.protobufMessageAsBytes) }.getOrNull()
+            ?.takeIf { it.hasVehicleStatus() }?.vehicleStatus
+    }
+    return runCatching { Vcsec.FromVCSECMessage.parseFrom(frame) }.getOrNull()
         ?.takeIf { it.hasVehicleStatus() }?.vehicleStatus
+}
+
+/** Parses an unprompted `FromCar` message whether sent bare or inside a [RoutableMessage]. */
+private fun readFromCar(frame: ByteArray): Passive.FromCar? {
+    val routed = runCatching { RoutableMessage.parseFrom(frame) }.getOrNull()
+    if (routed != null && routed.hasFromDestination() && !routed.protobufMessageAsBytes.isEmpty) {
+        return runCatching { Passive.FromCar.parseFrom(routed.protobufMessageAsBytes) }.getOrNull()
+    }
+    return runCatching { Passive.FromCar.parseFrom(frame) }.getOrNull()
+}
+
+/** Non-zero request code when the car asks for the phone's OS / model info for RSSI calibration, or null. */
+fun readDeviceInfoRequest(frame: ByteArray): Int? =
+    readFromCar(frame)?.appDeviceInfoRequest?.takeIf { it != 0 }
+
+/** Diagnostic handle-pulled-without-auth alert sent by VCSEC when a pull failed proximity/auth, or null. */
+fun readHandleAlert(frame: ByteArray): Passive.AlertHandlePulledWithoutAuth? =
+    readFromCar(frame)?.takeIf { it.hasAlert() && it.alert.hasAlertHandlePulledWithoutAuth() }
+        ?.alert?.alertHandlePulledWithoutAuth
+
+/** Formats a VCSEC handle-pulled-without-auth alert concisely for `approach.log`. */
+fun formatHandleAlert(alert: Passive.AlertHandlePulledWithoutAuth): String {
+    val parts = mutableListOf("${alert.timeSinceAlertSetMs}ms ago", "conns=${alert.connectionCount}")
+    if (alert.authRequested) parts += "authReq"
+    alert.deviceSpecificPayloadList.firstOrNull()?.let { d ->
+        fun rssi(label: String, v: Int): String? = if (v in -120..-1) "$label=$v" else null
+        val readings = listOfNotNull(
+            rssi("L", d.rssiLeft),
+            rssi("R", d.rssiRight),
+            rssi("Rear", d.rssiRear),
+            rssi("C", d.rssiCenter),
+        )
+        parts += "present=${d.present}"
+        if (readings.isNotEmpty()) parts += readings.joinToString(" ")
+    }
+    return "handle pulled without auth (${parts.joinToString(", ")})"
+}
+
+/**
+ * Encodes the phone's device info (`UnsignedMessage.appDeviceInfo`, field 40) so VCSEC knows this is an
+ * Android device without UWB and applies its Android RSSI calibration rather than falling back to UNKNOWN.
+ */
+fun appDeviceInfoAnswer(model: String): ByteArray {
+    val hash = MessageDigest.getInstance("SHA-256").digest(model.toByteArray(Charsets.UTF_8))
+    val info = Passive.AppDeviceInfo.newBuilder()
+        .setHardwareModelSha256(ByteString.copyFrom(hash))
+        .setOs(Passive.AppOperatingSystem.APP_OS_ANDROID)
+        .setUWBAvailable(Passive.UWBAvailability.UWB_AVAILABILITY_UNAVAILABLE_UNSUPPORTED_DEVICE)
+    return Passive.Unsigned.newBuilder().setAppDeviceInfo(info).build().toByteArray()
 }
 
 /**

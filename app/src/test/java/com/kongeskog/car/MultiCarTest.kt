@@ -213,4 +213,159 @@ class CarRegistryTest {
         assertEquals(1, afterService.size)
         assertFalse(afterService[0].inService)
     }
+
+    @Test fun resolvesScannedVinAcrossSingleAndMultiVehicleResults() {
+        val name3 = bleName(vin3)
+        val nameY = bleName(vinY)
+        val otherTesla = bleName(vinX)
+
+        // Single pending car: matches exact BLE name, or falls back when Android reports null or bonded Classic BT name.
+        val singlePending = listOf(vin3)
+        val singleMap = mapOf(name3 to vin3)
+        assertEquals(vin3, resolveScannedVin(singlePending, singleMap, name3, null))
+        assertEquals(vin3, resolveScannedVin(singlePending, singleMap, null, name3))
+        assertEquals(vin3, resolveScannedVin(singlePending, singleMap, null, "Tesla Model 3 Appa"))
+        assertEquals(vin3, resolveScannedVin(singlePending, singleMap, null, null))
+        // Still rejects a different car's Tesla BLE beacon even for a single-car scan.
+        assertNull(resolveScannedVin(singlePending, singleMap, otherTesla, null))
+
+        // Multiple pending cars: requires an exact match to disambiguate.
+        val multiPending = listOf(vin3, vinY)
+        val multiMap = mapOf(name3 to vin3, nameY to vinY)
+        assertEquals(vin3, resolveScannedVin(multiPending, multiMap, name3, "Tesla Model 3"))
+        assertEquals(vinY, resolveScannedVin(multiPending, multiMap, nameY, null))
+        assertNull(resolveScannedVin(multiPending, multiMap, null, "Tesla Model 3 Appa"))
+        assertNull(resolveScannedVin(multiPending, multiMap, otherTesla, null))
+    }
+
+    @Test fun promotesBootStartedPhoneKeyServiceFromForeground() {
+        val cars = setOf(vin3)
+        // Boot/update-started service (startedFromForeground=false) MUST be re-started when opened from foreground.
+        assertTrue(
+            shouldStartPhoneKeyService(
+                running = true, paused = false, wantedVins = cars, watchedVins = cars,
+                fromForeground = true, startedFromForeground = false,
+            ),
+        )
+        // Already foreground-promoted and watching the same cars: no redundant startForegroundService IPC.
+        assertFalse(
+            shouldStartPhoneKeyService(
+                running = true, paused = false, wantedVins = cars, watchedVins = cars,
+                fromForeground = true, startedFromForeground = true,
+            ),
+        )
+        // Set of watched cars changed or service paused: must start/wake.
+        assertTrue(
+            shouldStartPhoneKeyService(
+                running = true, paused = false, wantedVins = setOf(vin3, vinY), watchedVins = cars,
+                fromForeground = true, startedFromForeground = true,
+            ),
+        )
+        assertTrue(
+            shouldStartPhoneKeyService(
+                running = true, paused = true, wantedVins = cars, watchedVins = cars,
+                fromForeground = true, startedFromForeground = true,
+            ),
+        )
+        assertTrue(
+            shouldStartPhoneKeyService(
+                running = false, paused = false, wantedVins = cars, watchedVins = cars,
+                fromForeground = false, startedFromForeground = false,
+            ),
+        )
+    }
+
+    @Test fun vehicle401AfterTokenRefreshDoesNotSignOutWholeAccount() {
+        assertTrue(isAccountAuthPath("/api/1/vehicles"))
+        assertTrue(isAccountAuthPath("/api/1/vehicles?page=1"))
+        assertFalse(isAccountAuthPath("/api/1/vehicles/$vinY"))
+        assertFalse(isAccountAuthPath("/api/1/vehicles/$vinY/vehicle_data"))
+
+        // Vehicle-specific 401 after OAuth refresh succeeded (e.g. revoked loaner) keeps the account signed in.
+        assertFalse(shouldTreat401AsSignedOut("/api/1/vehicles/$vinY", afterRefresh = true, hasRefreshToken = true))
+        assertFalse(shouldTreat401AsSignedOut("/api/1/vehicles/$vinY/signed_command", afterRefresh = true, hasRefreshToken = true))
+        // Account-level 401 or missing refresh token still signs out.
+        assertTrue(shouldTreat401AsSignedOut("/api/1/vehicles", afterRefresh = true, hasRefreshToken = true))
+        assertTrue(shouldTreat401AsSignedOut("/api/1/vehicles/$vinY", afterRefresh = true, hasRefreshToken = false))
+    }
+
+    @Test fun approachBackoffDecaysAndBypassesWhenWalkingCloser() {
+        // Unreachable ghost ads (-92..-100 dBm through walls) are always ignored even with no backoff.
+        assertFalse(shouldAttemptApproachConnect(null, rssi = -100, now = 10_000L))
+        assertFalse(shouldAttemptApproachConnect(null, rssi = -92, now = 10_000L))
+        assertTrue(shouldAttemptApproachConnect(null, rssi = -91, now = 10_000L))
+        assertTrue(shouldAttemptApproachConnect(null, rssi = -89, now = 10_000L))
+
+        // Edge-of-range failures (-91..-86 dBm) build backoff: 2s -> 4s -> 10s.
+        val f1 = nextApproachBackoff(null, connected = false, rssi = -90, now = 10_000L)
+        assertEquals(1, f1.tries)
+        assertEquals(12_000L, f1.retryAfter)
+
+        val f2 = nextApproachBackoff(f1, connected = false, rssi = -89, now = 15_000L)
+        assertEquals(2, f2.tries)
+        assertEquals(19_000L, f2.retryAfter)
+
+        val f3 = nextApproachBackoff(f2, connected = false, rssi = -89, now = 25_000L)
+        assertEquals(3, f3.tries)
+        assertEquals(35_000L, f3.retryAfter)
+
+        // While staying at the edge (-88 dBm, only +1 dB), backoff suppresses reconnects until retryAfter.
+        assertFalse(shouldAttemptApproachConnect(f3, rssi = -88, now = 27_000L))
+        assertTrue(shouldAttemptApproachConnect(f3, rssi = -88, now = 35_000L))
+
+        // Walking closer (+4 dB stronger -> -85 dBm) bypasses the 10s backoff once the 1.0s spin floor passes.
+        assertFalse(shouldAttemptApproachConnect(f3, rssi = -85, now = 25_800L))
+        assertTrue(shouldAttemptApproachConnect(f3, rssi = -85, now = 26_000L))
+
+        // Failures older than 60s decay back to tries=1 so earlier building drops never penalize a later walk-up.
+        val later = nextApproachBackoff(f3, connected = false, rssi = -88, now = 90_000L)
+        assertEquals(1, later.tries)
+        assertEquals(92_000L, later.retryAfter)
+
+        // Close-range failures (>=-85 dBm) use tight backoff: 1.2s -> 2s -> 4s -> 8s, with strong (-80 dBm)
+        // bypass on early tries (tries <= 3) and capped 8s wait on tries >= 4 unless signal keeps jumping.
+        val close1 = nextApproachBackoff(null, connected = false, rssi = -81, now = 100_000L)
+        assertEquals(101_200L, close1.retryAfter)
+        val close2 = nextApproachBackoff(close1, connected = false, rssi = -81, now = 102_000L)
+        assertEquals(104_000L, close2.retryAfter)
+        val close3 = nextApproachBackoff(close2, connected = false, rssi = -80, now = 104_000L)
+        assertEquals(108_000L, close3.retryAfter)
+        val close4 = nextApproachBackoff(close3, connected = false, rssi = -80, now = 108_000L)
+        assertEquals(116_000L, close4.retryAfter)
+
+        assertTrue(shouldAttemptApproachConnect(close2, rssi = -80, now = 103_000L))
+        assertTrue(shouldAttemptApproachConnect(close3, rssi = -80, now = 105_000L))
+        assertFalse(shouldAttemptApproachConnect(close4, rssi = -80, now = 110_000L))
+        assertTrue(shouldAttemptApproachConnect(close4, rssi = -76, now = 110_000L))
+        assertTrue(shouldAttemptApproachConnect(close4, rssi = -80, now = 116_000L))
+
+        // Normal walk-away disconnect always honors the 2s cooldown regardless of RSSI.
+        val disc = nextApproachBackoff(f3, connected = true, rssi = -60, now = 200_000L)
+        assertEquals(0, disc.tries)
+        assertFalse(shouldAttemptApproachConnect(disc, rssi = -55, now = 201_800L))
+        assertTrue(shouldAttemptApproachConnect(disc, rssi = -55, now = 202_000L))
+    }
+
+    @Test fun scanRateLimiterAllowsImmediateBoostAndRespectsAndroidWindow() {
+        val limiter = ScanRateLimiter(windowMs = 30_500L, maxStarts = 4, minBoostGapMs = 1_000L)
+
+        // Boost just expired and restarted LOW_POWER at t=10_000.
+        limiter.recordStart(10_000L)
+        // Motion 200ms later is deferred only for the remaining 800ms anti-bounce gap, never dropped.
+        assertEquals(800L, limiter.waitMsForBoostRestart(10_200L))
+        // Motion 1s later upgrades to BALANCED immediately (old 10s guard would have dropped this).
+        assertEquals(0L, limiter.waitMsForBoostRestart(11_000L))
+
+        limiter.recordStart(11_000L)
+        limiter.recordStart(15_000L)
+        // 3 starts in window: boost restarts wait until oldest expires (leaving 1 slot spare for connect recovery).
+        assertEquals(24_500L, limiter.waitMsForBoostRestart(16_000L))
+        // Regular scan start still has the 4th slot free.
+        assertEquals(0L, limiter.waitMsForScan(16_000L))
+
+        limiter.recordStart(16_000L)
+        // 4 starts in window: regular scan waits exact ms until t=10_000 ages out at t=40_500.
+        assertEquals(23_500L, limiter.waitMsForScan(17_000L))
+        assertEquals(0L, limiter.waitMsForScan(40_500L))
+    }
 }
