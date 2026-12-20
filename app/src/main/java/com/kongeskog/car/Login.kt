@@ -136,10 +136,7 @@ object Login {
         stop()
         main.post {
             status = outcome
-            if (outcome == null) {
-                Repo.init()
-                Repo.resume()
-            }
+            if (outcome == null) Repo.onSignedIn()
         }
     }
 }

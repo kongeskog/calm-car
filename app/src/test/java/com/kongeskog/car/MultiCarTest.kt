@@ -213,4 +213,18 @@ class CarRegistryTest {
         assertEquals(1, afterService.size)
         assertFalse(afterService[0].inService)
     }
+
+    @Test fun vehicle401AfterTokenRefreshDoesNotSignOutWholeAccount() {
+        assertTrue(isAccountAuthPath("/api/1/vehicles"))
+        assertTrue(isAccountAuthPath("/api/1/vehicles?page=1"))
+        assertFalse(isAccountAuthPath("/api/1/vehicles/$vinY"))
+        assertFalse(isAccountAuthPath("/api/1/vehicles/$vinY/vehicle_data"))
+
+        // Vehicle-specific 401 after OAuth refresh succeeded (e.g. revoked loaner) keeps the account signed in.
+        assertFalse(shouldTreat401AsSignedOut("/api/1/vehicles/$vinY", afterRefresh = true, hasRefreshToken = true))
+        assertFalse(shouldTreat401AsSignedOut("/api/1/vehicles/$vinY/signed_command", afterRefresh = true, hasRefreshToken = true))
+        // Account-level 401 or missing refresh token still signs out.
+        assertTrue(shouldTreat401AsSignedOut("/api/1/vehicles", afterRefresh = true, hasRefreshToken = true))
+        assertTrue(shouldTreat401AsSignedOut("/api/1/vehicles/$vinY", afterRefresh = true, hasRefreshToken = false))
+    }
 }

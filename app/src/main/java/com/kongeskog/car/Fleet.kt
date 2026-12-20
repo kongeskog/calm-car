@@ -30,6 +30,7 @@ class Fleet(
     private val base: String,
     private val key: CommandKey?,
     private val timeoutMs: Int? = null,
+    private val onVehicleAccessError: (() -> Unit)? = null,
 ) : CarLink {
 
     private suspend fun token(failedToken: String? = null): String = tokens.withLock {
@@ -99,25 +100,32 @@ class Fleet(
         val text = try {
             once(null)
         } catch (e: ApiError) {
-            if (e.code != 401) throw explain(e)
+            if (e.code != 401) throw explain(e, path)
             try {
                 once(usedToken)
             } catch (again: ApiError) {
-                throw explain(again)
+                throw explain(again, path, afterRefresh = true)
             }
         }
         JSONObject(text)
     }
 
-    private fun explain(e: ApiError): Exception {
+    private fun explain(e: ApiError, path: String = "", afterRefresh: Boolean = false): Exception {
         val said = try {
             JSONObject(e.body).optString("error")
         } catch (x: Exception) {
             ""
         }
+        if (e.code in setOf(401, 403, 404) && !isAccountAuthPath(path)) {
+            onVehicleAccessError?.invoke()
+        }
         return when (e.code) {
             408 -> Asleep()
-            401 -> SignedOut()
+            401 -> if (shouldTreat401AsSignedOut(path, afterRefresh, Store.refreshToken.isNotBlank())) {
+                SignedOut()
+            } else {
+                CarError(said.take(90).ifBlank { "Tesla denied access to this car" })
+            }
             402 -> CarError("Tesla's API billing limit is reached")
             412 -> CarError("The app is not registered with Tesla for this region")
             421 -> CarError("The account belongs to another Tesla region")
@@ -152,6 +160,7 @@ class Fleet(
                 Reading(live, nowSeconds(), false)
             } catch (e: Asleep) {
                 // It fell asleep in between; fall through to the saved copy.
+                seenOnline.remove(vin)
                 savedOrServiceStub(vin, status.inService)
             } catch (e: CarError) {
                 if (!status.inService) throw e
@@ -215,7 +224,7 @@ class Fleet(
         val resp = (reply ?: call("GET", "/api/1/vehicles/$vin")).optJSONObject("response")
         val online = resp?.optString("state") == "online"
         val inService = resp?.optBoolean("in_service", false) == true
-        if (online) seenOnline[vin] = nowSeconds()
+        if (online) seenOnline[vin] = nowSeconds() else seenOnline.remove(vin)
         return VehicleCheck(online = online, inService = inService)
     }
 
@@ -297,6 +306,9 @@ class Fleet(
                 seenOnline[vin] = nowSeconds()
                 checkReply(domain, opened)
                 return
+            } catch (e: Asleep) {
+                seenOnline.remove(vin)
+                throw e
             } catch (e: Fault) {
                 if (e.code == MessageFault_E.MESSAGEFAULT_ERROR_UNKNOWN_KEY_ID) Store.setPaired(vin, false)
                 if (e.code !in RETRY) throw explain(e)
@@ -350,6 +362,20 @@ class Fleet(
         )
     }
 }
+
+/** True for account-level endpoints where a 401 after token refresh means the account login is invalid. */
+internal fun isAccountAuthPath(path: String): Boolean {
+    val clean = path.substringBefore('?').trimEnd('/')
+    return clean.isEmpty() || clean == "/api/1/vehicles"
+}
+
+/**
+ * Decides whether an HTTP 401 should sign the whole app out.
+ * When OAuth token refresh just succeeded ([afterRefresh] and [hasRefreshToken]), a 401 on a specific vehicle
+ * path (such as a returned/revoked service loaner) indicates denied access to that vehicle rather than a signed-out account.
+ */
+internal fun shouldTreat401AsSignedOut(path: String, afterRefresh: Boolean, hasRefreshToken: Boolean): Boolean =
+    !afterRefresh || !hasRefreshToken || isAccountAuthPath(path)
 
 /** Parses Tesla's `GET /api/1/vehicles` `response` array, detecting loaners and in-service status. */
 fun parseVehicleRefs(cars: org.json.JSONArray): List<CarRef> = List(cars.length()) { cars.getJSONObject(it) }.map { o ->

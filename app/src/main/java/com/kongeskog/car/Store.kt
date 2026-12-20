@@ -88,6 +88,20 @@ object Store {
             vinState = savedCars.first().vin
             prefs.edit().putString("vin", vinState).apply()
         }
+        // Carry over any pre-v1.6.0 unkeyed schedules that were left behind by earlier migrations.
+        if (vinState.isNotBlank()) {
+            val schedEdit = prefs.edit()
+            var moved = false
+            for (kind in Timed.entries) {
+                val oldKey = "schedule_${kind.name}"
+                val raw = prefs.getString(oldKey, null) ?: continue
+                val newKey = "schedule_${kind.name}_$vinState"
+                if (!prefs.contains(newKey)) schedEdit.putString(newKey, raw)
+                schedEdit.remove(oldKey)
+                moved = true
+            }
+            if (moved) schedEdit.apply()
+        }
 
         hasCommandKey = !secrets[COMMAND_KEY].isNullOrBlank()
         hasSecret = !secrets[SECRET].isNullOrBlank()
@@ -278,14 +292,20 @@ object Store {
     var savedCars by mutableStateOf<List<SavedCar>>(emptyList())
         private set
 
-    fun savedCar(vin: String = this.vin): SavedCar? = savedCars.firstOrNull { it.vin == vin }
+    private fun norm(vin: String) = vin.trim().uppercase()
+
+    fun savedCar(vin: String = this.vin): SavedCar? {
+        val clean = norm(vin)
+        return savedCars.firstOrNull { it.vin == clean }
+    }
 
     val hasFleetCars get() = savedCars.any { it.fromFleet }
 
     /** True when [vin] is reachable via the signed-in Tesla Fleet API account. */
     fun isFleetCar(vin: String = this.vin): Boolean {
-        if (clientId.isBlank() || vin.isBlank()) return false
-        val car = savedCar(vin)
+        val clean = norm(vin)
+        if (clientId.isBlank() || clean.isBlank()) return false
+        val car = savedCar(clean)
         return car?.fromFleet ?: savedCars.isEmpty()
     }
 
@@ -408,15 +428,19 @@ object Store {
     var bluetoothCars by mutableStateOf<Set<String>>(emptySet())
         private set
 
-    fun bluetoothAdded(vin: String = this.vin) = vin.isNotBlank() && vin in bluetoothCars
+    fun bluetoothAdded(vin: String = this.vin): Boolean {
+        val clean = norm(vin)
+        return clean.isNotBlank() && clean in bluetoothCars
+    }
 
     /** Convenience for the currently active vehicle. */
     val bluetoothAdded get() = bluetoothAdded(vinState)
 
     fun setBluetoothAdded(vin: String, added: Boolean) {
-        if (vin.isBlank()) return
-        val nextBt = if (added) bluetoothCars + vin else bluetoothCars - vin
-        val nextApproach = if (added) approachCars else approachCars - vin
+        val clean = norm(vin)
+        if (clean.isBlank()) return
+        val nextBt = if (added) bluetoothCars + clean else bluetoothCars - clean
+        val nextApproach = if (added) approachCars else approachCars - clean
         bluetoothCars = nextBt
         approachCars = nextApproach
         prefs.edit()
@@ -429,14 +453,18 @@ object Store {
     var approachCars by mutableStateOf<Set<String>>(emptySet())
         private set
 
-    fun approachEnabled(vin: String = this.vin) = vin.isNotBlank() && vin in approachCars
+    fun approachEnabled(vin: String = this.vin): Boolean {
+        val clean = norm(vin)
+        return clean.isNotBlank() && clean in approachCars
+    }
 
     /** Vehicles that have both a paired phone key and Unlock on approach enabled. */
     val approachVins: Set<String> get() = approachCars.intersect(bluetoothCars)
 
     fun setApproach(vin: String, on: Boolean) {
-        if (vin.isBlank()) return
-        val next = if (on) approachCars + vin else approachCars - vin
+        val clean = norm(vin)
+        if (clean.isBlank()) return
+        val next = if (on) approachCars + clean else approachCars - clean
         approachCars = next
         prefs.edit().putStringSet(APPROACH_CARS, next.toSet()).commit()
     }
@@ -569,11 +597,15 @@ object Store {
     var pairedVins by mutableStateOf<Set<String>>(emptySet())
         private set
 
-    fun paired(vin: String = this.vin) = vin.isNotBlank() && vin in pairedVins
+    fun paired(vin: String = this.vin): Boolean {
+        val clean = norm(vin)
+        return clean.isNotBlank() && clean in pairedVins
+    }
 
     fun setPaired(vin: String, yes: Boolean) {
-        if (vin.isBlank()) return
-        val next = if (yes) pairedVins + vin else pairedVins - vin
+        val clean = norm(vin)
+        if (clean.isBlank()) return
+        val next = if (yes) pairedVins + clean else pairedVins - clean
         pairedVins = next
         prefs.edit().putStringSet(PAIRED_VINS, next.toSet()).apply()
     }
