@@ -59,7 +59,8 @@ class Fleet(
                         return@repeat
                     }
                     // The refresh token was used up or revoked. It cannot be recovered from here.
-                    Store.signIn("")
+                    android.util.Log.w("Car", "token refresh rejected (${e.code}): ${e.body.take(200)}")
+                    Store.signIn("", byUser = false)
                     throw SignedOut()
                 }
                 throw explain(e)

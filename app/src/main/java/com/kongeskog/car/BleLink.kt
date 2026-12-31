@@ -223,6 +223,9 @@ internal class BleLink(
         override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) {
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 alive = true
+                // Android resets its temporary service-discovery priority boost when discovery finishes;
+                // re-assert HIGH immediately before initial status/identification frames go out.
+                runCatching { g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH) }
                 ready.complete(Unit)
             } else {
                 ready.completeExceptionally(Unsteady("Could not listen to the car", gattStatus = status))
@@ -304,6 +307,7 @@ internal class BleLink(
                     }
                     listener = callback
                     found.invokeOnCancellation { runCatching { scanner.stopScan(callback) } }
+                    bleScanLimiter.recordStart(android.os.SystemClock.elapsedRealtime())
                     scanner.startScan(
                         listOf(ScanFilter.Builder().setDeviceName(name).build()),
                         ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(),

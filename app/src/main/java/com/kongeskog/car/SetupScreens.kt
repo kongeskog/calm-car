@@ -1,5 +1,9 @@
 package com.kongeskog.car
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -43,19 +47,21 @@ import com.mudita.mmd.components.text.TextMMD
 @Composable
 fun BluetoothScreen(onBack: () -> Unit, onAddCar: () -> Unit) {
     val context = LocalContext.current
+    val resumed = LocalResumed.current
     val vin = Store.vin
     val activeCar = Store.savedCar(vin)
     val fleetCar = Store.isFleetCar(vin)
     val added = Store.bluetoothAdded(vin)
     val approachOn = Store.approachEnabled(vin)
     val idle = Repo.busy == null
-    var allowed by remember { mutableStateOf(Bluetooth.granted(context)) }
+    var allowed by remember(context, resumed) { mutableStateOf(Bluetooth.granted(context)) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { allowed = Bluetooth.granted(context) }
-    var always by remember { mutableStateOf(PhoneKeyService.always(context)) }
+    var always by remember(context, resumed) { mutableStateOf(PhoneKeyService.always(context)) }
     val askAlways = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         always = PhoneKeyService.always(context)
         PhoneKeyService.sync(context, fromForeground = true)
     }
+    val restricted = remember(context, resumed) { PhoneKeyService.backgroundRestricted(context) }
     // Setting up is a short sequence, shown one step at a time; a Fleet car already supplies the VIN.
     val steps = if (fleetCar) 2 else 3
     fun step(n: Int) = "Step ${n + steps - 3} of $steps"
@@ -115,6 +121,19 @@ fun BluetoothScreen(onBack: () -> Unit, onAddCar: () -> Unit) {
                         Store.setApproach(vin, it)
                         if (!it) Bluetooth.drop(vin)
                         PhoneKeyService.sync(context, fromForeground = true)
+                    }
+                    // Restricted battery mode kills PhoneKeyService ~60s after closing Car, breaking both
+                    // unlock on approach and walk-away lock until the user sets Battery to Unrestricted.
+                    if (Store.approachVins.isNotEmpty() && restricted) {
+                        LineRow("Allow background activity", bold = true) {
+                            SmallButton("Settings") { openAppSettings(context) }
+                        }
+                        TextMMD(
+                            "Android is restricting Car in the background, so unlock on approach and walk-away lock stop a minute after closing the app. Open Settings → Battery → Unrestricted.",
+                            Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        HorizontalDividerMMD(thickness = 1.dp)
                     }
                     // Android only lets a service that came up at boot find cars if location is allowed all the time.
                     if (Store.approachVins.isNotEmpty() && !always) LineRow("Keep working after phone restarts") {
@@ -307,9 +326,9 @@ fun AccountScreen(onBack: () -> Unit, onKeys: () -> Unit, onCost: () -> Unit) {
             LineRow("Client ID and secret", onClick = onKeys) { Value(if (Store.clientId.isNotBlank() && Store.hasSecret) "Set" else "Not set") }
             if (!Repo.demo && Store.clientId.isNotBlank()) {
                 LineRow("Internet key") { Value(if (Store.hasCommandKey) "On this phone" else "Missing") }
-                if (Store.refreshToken.isBlank()) LineRow("Sign-in") { SmallButton("Sign in", idle) { Login.start(context) } }
+                if (!Store.hasRefreshToken) LineRow("Sign-in", bold = Store.accountNeedsSignIn) { SmallButton("Sign in", idle) { Login.start(context) } }
                 else LineRow("Sign-in") { SmallButton("Sign out", idle) { Repo.signOut() } }
-                if (Store.refreshToken.isNotBlank()) {
+                if (Store.hasRefreshToken) {
                     if (fleetActive) {
                         val paired = Store.paired(activeVin)
                         LineRow(if (paired) "Internet key on the car" else "Internet key not on the car") { SmallButton("Check", idle) { Repo.checkPaired() } }
@@ -336,4 +355,12 @@ fun UnitsScreen(onBack: () -> Unit) {
         LineRow("Temperature") { SmallButton(if (fahrenheit) "°F" else "°C") { Repo.chooseUnits(miles, !fahrenheit, psi) } }
         LineRow("Tire pressure") { SmallButton(if (psi) "psi" else "bar") { Repo.chooseUnits(miles, fahrenheit, !psi) } }
     }
+}
+
+private fun openAppSettings(context: Context) {
+    val intent = Intent(
+        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        Uri.fromParts("package", context.packageName, null),
+    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(intent) }
 }

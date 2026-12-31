@@ -417,7 +417,7 @@ object Repo {
         alertsCache.clear()
         fleetSyncedAt = 0L
         Store.savedCars.filter { it.fromFleet }.forEach { ChargeWatch.cancel(Store.app, it.vin) }
-        Store.signIn("")
+        Store.signIn("", byUser = true)
         init()
         PhoneKeyService.sync(Store.app)
     }
@@ -519,7 +519,8 @@ object Repo {
             var immediate = !demo && Bluetooth.connected(initialVin) && nowSeconds() - (readAt[initialVin] ?: 0L) >= 2
             while (true) {
                 if (!immediate) {
-                    withTimeoutOrNull(GLANCE_MS) { glanceNow.receive() }
+                    val waitMs = if (car?.locked == true && confirming?.isActive != true) GLANCE_LOCKED_MS else GLANCE_MS
+                    withTimeoutOrNull(waitMs) { glanceNow.receive() }
                 }
                 immediate = false
                 val vin = Store.vin
@@ -539,6 +540,7 @@ object Repo {
     }
 
     private const val GLANCE_MS = 3_000L
+    private const val GLANCE_LOCKED_MS = 12_000L
     private const val TRUNK_CONFIRM_MS = 8_500L
     private const val TRUNK_GUARD_MS = 10_000L
     private const val TRUNK_MOTION_MAX_MS = 12_000L
@@ -675,9 +677,18 @@ object Repo {
             } catch (e: Asleep) {
                 asleep = true
             } catch (e: SignedOut) {
-                signedOut = true
+                if (!forced && wantsNearby() != nearbyOnly) pick()
+                if (nearbyOnly) problem = "Tesla account signed out" else signedOut = true
             } catch (e: CarError) {
-                problem = e.message
+                val msg = e.message
+                problem = if (
+                    !demo && nearbyOnly && Store.accountNeedsSignIn &&
+                    msg != null && msg.contains("not in Bluetooth range", ignoreCase = true)
+                ) {
+                    "Tesla account signed out · car not in Bluetooth range"
+                } else {
+                    msg
+                }
             } catch (e: IOException) {
                 problem = "No connection"
             } catch (e: Exception) {

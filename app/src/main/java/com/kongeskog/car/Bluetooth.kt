@@ -13,6 +13,7 @@ import com.tesla.generated.universalmessage.UniversalMessage.RoutableMessage
 import com.tesla.generated.vcsec.Vcsec
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -57,9 +58,19 @@ object Bluetooth {
 
     fun granted(context: Context) = PERMISSIONS.all { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 
-    private fun key(): CommandKey {
+    private val keyLock = Any()
+    private var cachedKeyRaw: String? = null
+    private var cachedKey: CommandKey? = null
+
+    private fun key(): CommandKey = synchronized(keyLock) {
         if (Store.bluetoothKey.isBlank()) Store.saveBluetoothKey(CommandKey.generate())
-        return CommandKey.parse(Store.bluetoothKey)
+        val raw = Store.bluetoothKey
+        val existing = cachedKey
+        if (existing != null && cachedKeyRaw == raw) return existing
+        val parsed = CommandKey.parse(raw)
+        cachedKeyRaw = raw
+        cachedKey = parsed
+        parsed
     }
 
     /** How long a command that could also go through Tesla looks for the car before going that way instead. */
@@ -90,6 +101,7 @@ object Bluetooth {
         var letGo: Job? = null
         @Volatile var awayUntil = 0L
         @Volatile var lookedAt = 0L
+        @Volatile var boostPriority: (() -> Unit)? = null
 
         fun domainGate(domain: Domain): Mutex =
             if (domain == Domain.DOMAIN_VEHICLE_SECURITY) vcsecGate else infoGate
@@ -128,6 +140,25 @@ object Bluetooth {
         val now = android.os.SystemClock.elapsedRealtime()
         if (ch.lookedAt != 0L && now - ch.lookedAt < LOOK_COOLDOWN_MS) return
         ch.lookedAt = now
+        // Avoid launching a duplicate concurrent LOW_LATENCY scan when PhoneKeyService is already scanning
+        // for this VIN (prevents Android's 5-scans-in-30s throttle and BTM_BleObserve collisions).
+        if (PhoneKeyService.isScanning(vin)) {
+            val deadline = android.os.SystemClock.elapsedRealtime() + QUICK_SCAN_MS
+            while (android.os.SystemClock.elapsedRealtime() < deadline) {
+                if (connected(vin) || PhoneKeyService.isAttending(vin)) {
+                    heard(vin, true)
+                    return
+                }
+                if (!PhoneKeyService.isScanning(vin)) return
+                delay(250)
+            }
+            if (connected(vin) || PhoneKeyService.isAttending(vin)) {
+                heard(vin, true)
+            } else if (PhoneKeyService.isScanning(vin)) {
+                heard(vin, false)
+            }
+            return
+        }
         when (val result = BleLink(context, vin, QUICK_SCAN_MS).spot()) {
             is BleLink.Spot.Near -> {
                 heard(vin, true)
@@ -145,6 +176,18 @@ object Bluetooth {
 
     /** Whether the phone key service is holding a live connection to [vin]. */
     fun pinned(vin: String) = vin.isNotBlank() && channels[vin]?.let { it.pinned && it.held?.alive == true } == true
+
+    /** Re-requests HIGH BLE connection priority on any connected, locked vehicles (e.g. on motion or wake). */
+    fun boostLockedPriority(vins: Collection<String>) {
+        if (vins.isEmpty()) return
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            vins.forEach { vin -> channels[vin]?.boostPriority?.invoke() }
+        } else {
+            scope.launch {
+                vins.forEach { vin -> channels[vin]?.boostPriority?.invoke() }
+            }
+        }
+    }
 
     /** Closes and unpins any open connection for [vin] (e.g., when its key is forgotten or the car is removed). */
     fun drop(vin: String) {
@@ -638,27 +681,34 @@ object Bluetooth {
         val answeredDeviceInfo = mutableSetOf<Int>()
         val auxJobs = mutableListOf<Job>()
         var priorityGuard: Job? = null
+        fun boostPriority() {
+            if (!locked || !link.alive) return
+            priorityGuard?.cancel()
+            // Re-request HIGH immediately and hold a brief wakelock across the +2.5s re-assertion so
+            // deep sleep on the lock screen cannot freeze the timer before overriding VCSEC's idle slowdown.
+            // Keep HIGH for 3 minutes while connected & locked (walk-away disconnects in ~15s anyway).
+            link.setHighPriority(true)
+            priorityGuard = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                link.beginOp(3_500)
+                try {
+                    delay(2_500)
+                    if (locked && link.alive) link.setHighPriority(true)
+                } finally {
+                    link.endOp()
+                }
+                delay(177_500)
+                if (link.alive) link.setHighPriority(false)
+            }
+        }
         fun dropPriority() {
             priorityGuard?.cancel()
             priorityGuard = null
             link.setHighPriority(false)
         }
+        ch.boostPriority = ::boostPriority
         try {
             onConnected()
-            if (!locked) {
-                link.setHighPriority(false)
-            } else {
-                // Re-request HIGH right after GATT discovery (Android reverts its discovery boost in
-                // onServicesDiscovered) and once more at +2.5s in case VCSEC slows idle intervals, then drop
-                // back to BALANCED after 45s if still locked (or immediately on unlock).
-                link.setHighPriority(true)
-                priorityGuard = scope.launch {
-                    delay(2_500)
-                    if (locked && link.alive) link.setHighPriority(true)
-                    delay(42_500)
-                    if (link.alive) link.setHighPriority(false)
-                }
-            }
+            if (locked) boostPriority() else dropPriority()
             for (frame in link.unprompted) {
                 try {
                     val request = readPassive(frame)
@@ -668,6 +718,7 @@ object Bluetooth {
                             val wasLocked = locked
                             locked = status.vehicleLockState == Vcsec.VehicleLockState_E.VEHICLELOCKSTATE_LOCKED
                             if (wasLocked && !locked) dropPriority()
+                            else if (!wasLocked && locked) boostPriority()
                             onStatus(status)
                             note("car is ${words(status.vehicleLockState.name.removePrefix("VEHICLELOCKSTATE_"))}")
                             continue
@@ -676,23 +727,27 @@ object Bluetooth {
                         if (infoReq != null) {
                             if (answeredDeviceInfo.add(infoReq)) {
                                 note("asked for device info ($infoReq); answering")
-                                // Run asynchronously and release vcsecGate right after sending so waiting for
-                                // a device-info ack can never block a handle-pull AuthenticationRequest.
-                                auxJobs += scope.launch {
+                                // Acquire the BLE wakelock synchronously via UNDISPATCHED so finishUnprompted()
+                                // cannot let the CPU sleep before this coroutine transmits, and finally always balances it.
+                                auxJobs += scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                    link.beginOp(3_500)
                                     try {
                                         val sent = ch.vcsecGate.withLock {
                                             val session = session()
                                             if (!session.ready) handshake(link, session)
-                                            val out = session.authorize(appDeviceInfoAnswer(android.os.Build.MODEL.orEmpty()), LIFETIME)
-                                            Store.saveSession(vin, slot, session.export())
+                                            val payload = appDeviceInfoAnswer(
+                                                model = android.os.Build.MODEL.orEmpty(),
+                                                osVersion = android.os.Build.VERSION.RELEASE.orEmpty(),
+                                                appVersion = BuildConfig.VERSION_NAME,
+                                            )
+                                            val out = session.authorize(payload, LIFETIME)
+                                            Store.saveSession(vin, slot, session.export(), sync = false)
                                             val box = link.openMailbox(out.address)
-                                            link.beginOp(1_500)
                                             try {
                                                 link.send(out.message.toByteArray())
                                                 out.address to box
                                             } catch (e: Throwable) {
                                                 link.closeMailbox(out.address, box)
-                                                link.endOp()
                                                 throw e
                                             }
                                         }
@@ -701,7 +756,6 @@ object Bluetooth {
                                             link.receive(box, 1_500)
                                         } finally {
                                             link.closeMailbox(addr, box)
-                                            link.endOp()
                                         }
                                         if (back == null) {
                                             note("no answer to device info")
@@ -717,6 +771,8 @@ object Bluetooth {
                                         throw e
                                     } catch (e: Exception) {
                                         note("device info failed: ${e.message ?: e.javaClass.simpleName}")
+                                    } finally {
+                                        link.endOp()
                                     }
                                 }
                             }
@@ -745,7 +801,7 @@ object Bluetooth {
                             for (attempt in 1..2) {
                                 if (!session.ready) handshake(link, session)
                                 val out = session.authorize(payload, LIFETIME)
-                                Store.saveSession(vin, slot, session.export())
+                                Store.saveSession(vin, slot, session.export(), sync = false)
                                 val box = link.openMailbox(out.address)
                                 link.beginOp(2_000)
                                 val back = try {
@@ -760,7 +816,7 @@ object Bluetooth {
                                     break
                                 }
                                 val resynced = runCatching { session.accept(out, back) }.getOrDefault(false)
-                                if (resynced) Store.saveSession(vin, slot, session.export())
+                                if (resynced) Store.saveSession(vin, slot, session.export(), sync = false)
                                 val fault = back.signedMessageStatus.signedMessageFault
                                 if (fault == MessageFault_E.MESSAGEFAULT_ERROR_NONE) {
                                     answered = token
@@ -786,6 +842,7 @@ object Bluetooth {
                 }
             }
         } finally {
+            ch.boostPriority = null
             priorityGuard?.cancel()
             auxJobs.forEach { it.cancel() }
             note("connection ended")

@@ -368,4 +368,15 @@ class CarRegistryTest {
         assertEquals(23_500L, limiter.waitMsForScan(17_000L))
         assertEquals(0L, limiter.waitMsForScan(40_500L))
     }
+
+    @Test fun detectsRevokedOrExpiredTeslaSignInWithoutNaggingIntentionalSignOut() {
+        // Configured developer app with no refresh token and not explicitly signed out -> needs sign-in.
+        assertTrue(needsTeslaSignIn(clientId = "cid-123", hasRefreshToken = false, signedOutByUser = false))
+        // User explicitly tapped Sign out -> do not nag.
+        assertFalse(needsTeslaSignIn(clientId = "cid-123", hasRefreshToken = false, signedOutByUser = true))
+        // Signed in normally -> does not need sign-in.
+        assertFalse(needsTeslaSignIn(clientId = "cid-123", hasRefreshToken = true, signedOutByUser = false))
+        // Bluetooth-only setup (no client ID) -> does not need sign-in.
+        assertFalse(needsTeslaSignIn(clientId = "", hasRefreshToken = false, signedOutByUser = false))
+    }
 }

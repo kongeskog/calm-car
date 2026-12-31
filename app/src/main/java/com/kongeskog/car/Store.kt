@@ -105,6 +105,8 @@ object Store {
 
         hasCommandKey = !secrets[COMMAND_KEY].isNullOrBlank()
         hasSecret = !secrets[SECRET].isNullOrBlank()
+        hasRefreshToken = !secrets[REFRESH].isNullOrBlank()
+        signedOutByUser = prefs.getBoolean("signed_out_by_user", false)
         ready = true
     }
 
@@ -211,6 +213,18 @@ object Store {
     /** The key that signs commands, as the base64 body of its PKCS#8 file; empty if none was set up. */
     val commandKey get() = secret(COMMAND_KEY)
 
+    /** Whether the phone holds a Tesla OAuth refresh token (reactive for Compose). */
+    var hasRefreshToken by mutableStateOf(false)
+        private set
+
+    /** True when the user explicitly tapped Sign out rather than Tesla revoking/expiring the token. */
+    var signedOutByUser by mutableStateOf(false)
+        private set
+
+    /** True when a Tesla developer app is configured on this phone but its sign-in expired or was revoked. */
+    val accountNeedsSignIn: Boolean
+        get() = needsTeslaSignIn(clientId, hasRefreshToken, signedOutByUser)
+
     /** A different client ID is a different account, so Fleet-only data from the old one goes while manual/BLE cars stay. */
     fun saveCredentials(id: String, secret: String) {
         if (id.trim() == clientId && clientId.isNotBlank()) {
@@ -220,6 +234,8 @@ object Store {
         }
         clientId = id.trim()
         hasSecret = secret.isNotBlank()
+        hasRefreshToken = false
+        signedOutByUser = false
         val (kept, removed) = CarRegistry.afterSignOut(savedCars, bluetoothCars)
         savedCars = kept
         pairedVins = emptySet()
@@ -230,6 +246,7 @@ object Store {
             .seal(SECRET, secret.trim())
             .seal(REFRESH, "")
             .seal(ACCESS, "")
+            .putBoolean("signed_out_by_user", false)
             .remove("access_expiry")
             .putString(SAVED_CARS, SavedCar.serializeList(kept))
             .putStringSet(PAIRED_VINS, emptySet())
@@ -248,20 +265,30 @@ object Store {
     /** Refresh tokens are single use, so the new one is on disk before this returns. */
     fun saveTokens(access: String, expiry: Long, refresh: String?) {
         val edit = prefs.edit().seal(ACCESS, access).putLong("access_expiry", expiry)
-        if (!refresh.isNullOrBlank()) edit.seal(REFRESH, refresh)
+        if (!refresh.isNullOrBlank()) {
+            edit.seal(REFRESH, refresh)
+            hasRefreshToken = true
+            signedOutByUser = false
+            edit.putBoolean("signed_out_by_user", false)
+        }
         edit.commit()
     }
 
     /**
      * A new owner sign-in, or with an empty [refresh] the end of one. Fleet-only vehicles from the old login
-     * go, while manually added and Bluetooth-paired vehicles stay intact.
+     * go, while manually added and Bluetooth-paired vehicles stay intact. Pass [byUser] = true only when the
+     * user explicitly signed out so automatic token revocations (e.g. after an email or password change) stay
+     * visible on the Home screen instead of silently dropping into Bluetooth-only mode.
      */
-    fun signIn(refresh: String) {
+    fun signIn(refresh: String, byUser: Boolean = false) {
+        val signed = refresh.isNotBlank()
+        hasRefreshToken = signed
+        signedOutByUser = !signed && byUser
         val (kept, removed) = CarRegistry.afterSignOut(savedCars, bluetoothCars)
         savedCars = kept
         pairedVins = emptySet()
         // On fresh sign-in, clear active VIN only if it was removed (or if none is set); Fleet sync will pick up the account's cars.
-        val nextVin = if (refresh.isNotBlank()) {
+        val nextVin = if (signed) {
             if (vinState in kept.map { it.vin }) vinState else ""
         } else {
             if (vinState in kept.map { it.vin }) vinState else kept.firstOrNull()?.vin.orEmpty()
@@ -270,6 +297,7 @@ object Store {
         val edit = prefs.edit()
             .seal(REFRESH, refresh)
             .seal(ACCESS, "")
+            .putBoolean("signed_out_by_user", signedOutByUser)
             .remove("access_expiry")
             .putString(SAVED_CARS, SavedCar.serializeList(kept))
             .putStringSet(PAIRED_VINS, emptySet())
@@ -683,7 +711,7 @@ object Store {
         null
     }
 
-    fun saveSession(vin: String, domain: Int, s: SessionState?) {
+    fun saveSession(vin: String, domain: Int, s: SessionState?, sync: Boolean = true) {
         val key = "session_${vin}_$domain"
         if (s == null) {
             prefs.edit().remove(key).apply()
@@ -691,7 +719,13 @@ object Store {
         }
         val o = JSONObject().put("public", b64(s.vehiclePublic)).put("epoch", b64(s.epoch)).put("counter", s.counter)
             .put("clock", s.clockTime).put("zero", s.timeZero).put("detached", s.detached)
-        // commit, not apply: a counter that is reused after a crash would be rejected by the car.
-        prefs.edit().putString(key, o.toString()).commit()
+        val edit = prefs.edit().putString(key, o.toString())
+        // Use commit on normal paths for crash durability; latency-critical passive unlock replies use
+        // apply() before radio transmit and follow up with commit() once the reply is on the wire.
+        if (sync) edit.commit() else edit.apply()
     }
 }
+
+/** True when a Tesla developer app is configured on this phone but its sign-in expired or was revoked. */
+internal fun needsTeslaSignIn(clientId: String, hasRefreshToken: Boolean, signedOutByUser: Boolean): Boolean =
+    clientId.isNotBlank() && !hasRefreshToken && !signedOutByUser

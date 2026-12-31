@@ -51,12 +51,16 @@ class CommandKey(private val private: ECPrivateKey) {
         encodePoint(publicPoint(private))
     }
 
-    /** The 128-bit session key: `SHA1(ECDH x)[:16]`. */
-    fun sharedKey(vehiclePublic: ByteArray): ByteArray {
+    private val sharedCache = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+
+    /** The 128-bit session key: `SHA1(ECDH x)[:16]`, cached per vehicle public key. */
+    fun sharedKey(vehiclePublic: ByteArray): ByteArray = sharedCache.computeIfAbsent(
+        Base64.getEncoder().encodeToString(vehiclePublic),
+    ) {
         val agreement = KeyAgreement.getInstance("ECDH")
         agreement.init(private)
         agreement.doPhase(decodePoint(vehiclePublic, private), true)
-        return MessageDigest.getInstance("SHA-1").digest(agreement.generateSecret()).copyOf(16)
+        MessageDigest.getInstance("SHA-1").digest(agreement.generateSecret()).copyOf(16)
     }
 
     companion object {

@@ -52,10 +52,20 @@ enum UWBAvailability {
     UWB_AVAILABILITY_UNAVAILABLE = 4;
 }
 
+message PhoneVersionInfo {
+    uint32 os_version_major = 1;
+    uint32 os_version_minor = 2;
+    uint32 os_version_patch = 3;
+    uint32 app_version_major = 4;
+    uint32 app_version_minor = 5;
+    uint32 app_version_patch = 6;
+}
+
 message AppDeviceInfo {
     bytes hardware_model_sha256 = 1;
     AppOperatingSystem os = 2;
     UWBAvailability UWBAvailable = 3;
+    PhoneVersionInfo phoneVersion = 4;
 }
 
 message HandlePulledWithoutAuthDeviceSpecificPayload {

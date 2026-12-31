@@ -64,8 +64,25 @@ fun SettingsScreen(
                 }
             }
             // The two ways of reaching the car. Either is enough, and with both, Bluetooth is tried first.
-            LineRow("Bluetooth", onClick = onBluetooth) { Value(if (Store.bluetoothAdded(activeVin)) "On" else "Not set") }
-            LineRow("Tesla account", onClick = onTesla) { Value(if (Store.clientId.isNotBlank() && Store.hasSecret) "Set" else "Not set") }
+            val btRestricted = remember(context, resumed, Store.approachVins) {
+                !Repo.demo && Store.approachVins.isNotEmpty() && PhoneKeyService.backgroundRestricted(context)
+            }
+            LineRow("Bluetooth", bold = btRestricted, onClick = onBluetooth) {
+                Value(
+                    when {
+                        btRestricted -> "Restricted"
+                        Store.bluetoothAdded(activeVin) -> "On"
+                        else -> "Not set"
+                    },
+                )
+            }
+            val accountValue = when {
+                Store.clientId.isBlank() -> "Not set"
+                !Store.hasRefreshToken -> "Signed out"
+                !Store.hasSecret -> "Missing secret"
+                else -> "Signed in"
+            }
+            LineRow("Tesla account", bold = !Repo.demo && Store.accountNeedsSignIn, onClick = onTesla) { Value(accountValue) }
             // Charge notifications use Tesla's free cached Fleet reading and track each Fleet car independently.
             if (!Repo.demo && Store.clientId.isNotBlank() && Store.hasFleetCars) {
                 SettingRow("Charge notifications", Store.chargeNotices) { on ->

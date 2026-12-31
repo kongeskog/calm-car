@@ -82,7 +82,7 @@ class PhoneKeyService : Service() {
     private val connectingVins = ConcurrentHashMap.newKeySet<String>()
     private val backoffs = ConcurrentHashMap<String, ApproachBackoff>()
     private val queuedHeard = ConcurrentHashMap<String, Detected>()
-    private val scanLimiter = ScanRateLimiter()
+    private val scanLimiter get() = bleScanLimiter
     private val watchSignal = Channel<Unit>(Channel.CONFLATED)
 
     private data class Detected(val vin: String, val device: BluetoothDevice, val rssi: Int?)
@@ -134,6 +134,7 @@ class PhoneKeyService : Service() {
     internal fun onForegroundResume() {
         scope.launch {
             clearBackoff(resetFailures = true)
+            Bluetooth.boostLockedPriority(Store.approachVins)
             boostScan(lowLatency = true)
         }
     }
@@ -259,11 +260,13 @@ class PhoneKeyService : Service() {
                 }
                 Intent.ACTION_SCREEN_ON -> {
                     clearBackoff(resetFailures = true)
+                    Bluetooth.boostLockedPriority(Store.approachVins)
                     boostScan()
                 }
                 Intent.ACTION_USER_PRESENT -> {
                     movedAt = android.os.SystemClock.elapsedRealtime()
                     clearBackoff(resetFailures = true)
+                    Bluetooth.boostLockedPriority(Store.approachVins)
                     boostScan(lowLatency = true)
                 }
             }
@@ -276,6 +279,7 @@ class PhoneKeyService : Service() {
             movedAt = android.os.SystemClock.elapsedRealtime()
             watchMotion()
             clearBackoff(resetFailures = true)
+            Bluetooth.boostLockedPriority(Store.approachVins)
             boostScan()
         }
     }
@@ -325,6 +329,9 @@ class PhoneKeyService : Service() {
             },
         )
         startWatching()
+        if (backgroundRestricted(this)) {
+            Approach.note(this, "background restricted: allow unrestricted battery for phone key")
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -378,7 +385,10 @@ class PhoneKeyService : Service() {
         connectingVins.clear()
         backoffs.clear()
         queuedHeard.clear()
-        scanLimiter.clear()
+        Approach.note(
+            this,
+            if (backgroundRestricted(this)) "phone key stopped (background restricted)" else "phone key stopped",
+        )
         scope.cancel()
         letSleep()
         super.onDestroy()
@@ -726,6 +736,17 @@ class PhoneKeyService : Service() {
         fun isAttending(vin: String): Boolean =
             running && vin.isNotBlank() && activeInstance?.activeJobs?.containsKey(vin) == true
 
+        /** Whether the service is currently running a BLE scan that includes [vin]. */
+        fun isScanning(vin: String): Boolean =
+            running && vin.isNotBlank() && vin in activeScanVins
+
+        /**
+         * True when Android/MuditaOS has set `RUN_ANY_IN_BACKGROUND=ignore` ("Restricted" battery mode),
+         * which demotes foreground services on app pause and kills [PhoneKeyService] ~60s after leaving Car.
+         */
+        fun backgroundRestricted(context: Context): Boolean =
+            context.getSystemService(android.app.ActivityManager::class.java)?.isBackgroundRestricted == true
+
         /** Hands a car spotted by a foreground [Bluetooth.look] scan directly to the phone-key service. */
         fun onCarHeard(vin: String, device: BluetoothDevice, rssi: Int? = null) {
             if (!running || vin.isBlank()) return
@@ -848,6 +869,9 @@ internal fun shouldAttemptApproachConnect(
     }
     return false
 }
+
+/** Process-wide BLE scan start tracker shared by [PhoneKeyService] and [BleLink] so scans stay under Android's 5-in-30s cap. */
+internal val bleScanLimiter = ScanRateLimiter()
 
 /**
  * Tracks BLE scan starts over a sliding 30-second window so boosts can switch to BALANCED immediately

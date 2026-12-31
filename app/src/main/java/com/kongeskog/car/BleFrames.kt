@@ -175,22 +175,43 @@ fun formatHandleAlert(alert: Passive.AlertHandlePulledWithoutAuth): String {
             rssi("Rear", d.rssiRear),
             rssi("C", d.rssiCenter),
         )
+        if (d.authenticationLevel != Passive.AuthenticationLevel_E.AUTHENTICATION_LEVEL_NONE) {
+            parts += "auth=${d.authenticationLevel.name.removePrefix("AUTHENTICATION_LEVEL_").lowercase()}"
+        }
         parts += "present=${d.present}"
         if (readings.isNotEmpty()) parts += readings.joinToString(" ")
     }
     return "handle pulled without auth (${parts.joinToString(", ")})"
 }
 
+private fun parseVersionTriplet(raw: String): Triple<Int, Int, Int>? {
+    val nums = Regex("\\d+").findAll(raw).mapNotNull { it.value.toIntOrNull() }.take(3).toList()
+    if (nums.isEmpty()) return null
+    return Triple(nums.getOrElse(0) { 0 }, nums.getOrElse(1) { 0 }, nums.getOrElse(2) { 0 })
+}
+
 /**
  * Encodes the phone's device info (`UnsignedMessage.appDeviceInfo`, field 40) so VCSEC knows this is an
  * Android device without UWB and applies its Android RSSI calibration rather than falling back to UNKNOWN.
  */
-fun appDeviceInfoAnswer(model: String): ByteArray {
+fun appDeviceInfoAnswer(model: String, osVersion: String = "", appVersion: String = ""): ByteArray {
     val hash = MessageDigest.getInstance("SHA-256").digest(model.toByteArray(Charsets.UTF_8))
     val info = Passive.AppDeviceInfo.newBuilder()
         .setHardwareModelSha256(ByteString.copyFrom(hash))
         .setOs(Passive.AppOperatingSystem.APP_OS_ANDROID)
         .setUWBAvailable(Passive.UWBAvailability.UWB_AVAILABILITY_UNAVAILABLE_UNSUPPORTED_DEVICE)
+    val osTriplet = parseVersionTriplet(osVersion)
+    val appTriplet = parseVersionTriplet(appVersion)
+    if (osTriplet != null || appTriplet != null) {
+        val ver = Passive.PhoneVersionInfo.newBuilder()
+        osTriplet?.let { (maj, min, pat) ->
+            ver.setOsVersionMajor(maj).setOsVersionMinor(min).setOsVersionPatch(pat)
+        }
+        appTriplet?.let { (maj, min, pat) ->
+            ver.setAppVersionMajor(maj).setAppVersionMinor(min).setAppVersionPatch(pat)
+        }
+        info.setPhoneVersion(ver)
+    }
     return Passive.Unsigned.newBuilder().setAppDeviceInfo(info).build().toByteArray()
 }
 

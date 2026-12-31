@@ -86,12 +86,18 @@ class PassiveTest {
         assertEquals(2, readDeviceInfoRequest(bytes("320208003a0208025203e00202")))
         assertNull(readDeviceInfoRequest(asked))
 
-        val encoded = appDeviceInfoAnswer("Kompakt")
+        val encoded = appDeviceInfoAnswer("Kompakt", osVersion = "12", appVersion = "1.6.0")
         val decoded = Passive.Unsigned.parseFrom(encoded)
         assertTrue(decoded.hasAppDeviceInfo())
         assertEquals(32, decoded.appDeviceInfo.hardwareModelSha256.size())
         assertEquals(Passive.AppOperatingSystem.APP_OS_ANDROID, decoded.appDeviceInfo.os)
         assertEquals(Passive.UWBAvailability.UWB_AVAILABILITY_UNAVAILABLE_UNSUPPORTED_DEVICE, decoded.appDeviceInfo.uwbAvailable)
+        assertTrue(decoded.appDeviceInfo.hasPhoneVersion())
+        assertEquals(12, decoded.appDeviceInfo.phoneVersion.osVersionMajor)
+        assertEquals(0, decoded.appDeviceInfo.phoneVersion.osVersionMinor)
+        assertEquals(1, decoded.appDeviceInfo.phoneVersion.appVersionMajor)
+        assertEquals(6, decoded.appDeviceInfo.phoneVersion.appVersionMinor)
+        assertEquals(0, decoded.appDeviceInfo.phoneVersion.appVersionPatch)
 
         val alert = readHandleAlert(
             bytes("320208003a020802521aea02170a15088b081801320e080a20810128a101309701388f01"),

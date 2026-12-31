@@ -49,8 +49,12 @@ fun HomeScreen(open: (Page) -> Unit, onCustomizeQuick: (Int?) -> Unit = {}) {
     val car = Repo.car
     val idle = Repo.busy == null
     val context = LocalContext.current
+    val resumed = LocalResumed.current
     val activeVin = Repo.activeVin()
     val hasMultipleCars = if (Repo.demo) Repo.cars.size > 1 else Store.savedCars.size > 1
+    val btRestricted = remember(context, resumed, Store.approachVins) {
+        !Repo.demo && !Repo.unset && Store.approachVins.isNotEmpty() && PhoneKeyService.backgroundRestricted(context)
+    }
 
     @Composable
     fun HomeHeader(title: String, modifier: Modifier = Modifier) {
@@ -162,9 +166,52 @@ fun HomeScreen(open: (Page) -> Unit, onCustomizeQuick: (Int?) -> Unit = {}) {
                         }
                     }
                 }
-                StatusLine()
+                if (!Repo.demo && !Repo.unset && Repo.problem == null) {
+                    when {
+                        Store.accountNeedsSignIn -> HomeAlertBar(
+                            text = Login.status ?: "Tesla account signed out",
+                            action = "Sign in",
+                            enabled = idle,
+                        ) { Login.start(context) }
+                        btRestricted -> HomeAlertBar(
+                            text = "Phone key restricted",
+                            action = "Fix",
+                        ) { open(Page.BLUETOOTH) }
+                    }
+                }
+                StatusLine {
+                    if (!Repo.demo && !Repo.unset && Repo.problem != null) {
+                        if (Store.accountNeedsSignIn) {
+                            Spacer(Modifier.width(8.dp))
+                            SmallButton("Sign in", enabled = idle) { Login.start(context) }
+                        } else if (btRestricted) {
+                            Spacer(Modifier.width(8.dp))
+                            SmallButton("Fix") { open(Page.BLUETOOTH) }
+                        }
+                    }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun HomeAlertBar(text: String, action: String, enabled: Boolean = true, onClick: () -> Unit) {
+    HorizontalDividerMMD(thickness = 1.dp)
+    Row(
+        Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TextMMD(
+            text,
+            Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Bold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.width(8.dp))
+        SmallButton(action, enabled = enabled, onClick = onClick)
     }
 }
 
