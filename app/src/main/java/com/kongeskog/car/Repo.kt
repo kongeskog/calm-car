@@ -674,6 +674,8 @@ object Repo {
             try {
                 work()
                 failed = false
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Asleep) {
                 asleep = true
             } catch (e: SignedOut) {
