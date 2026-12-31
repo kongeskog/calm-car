@@ -368,5 +368,5 @@ otherwise.
 
 ## License
 
-Apache License 2.0; see [LICENSE](LICENSE). The protocol definitions in `app/src/main/proto` are Tesla's, also
+MIT License; see [LICENSE](LICENSE). The protocol definitions in `app/src/main/proto` are Tesla's,
 under Apache 2.0.
